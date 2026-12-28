@@ -1,0 +1,13 @@
+{
+  "name": "telemetria-f1",
+  "version": "1.0.0",
+  "description": "Engenheiro de corrida para o F1 25: telemetria UDP, análise de voltas, acerto e estratégia",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/index.js --abrir",
+    "demo": "node src/index.js --demo --abrir",
+    "test": "node --test testes/*.test.js"
+  }
+}

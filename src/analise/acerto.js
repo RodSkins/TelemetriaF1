@@ -1,0 +1,203 @@
+// Sugestões de acerto a partir do comportamento medido do carro.
+import { ACERTOS_BASE, CAMPOS_BASE } from './acertosBase.js';
+import { LIMITE_PATINA, LIMITE_TRAVA } from './voltas.js';
+import { ehPneuDeChuva, nomeComposto } from '../constantes.js';
+import { limitar, media, mediana } from './util.js';
+
+// [rótulo, mínimo, máximo, casas, unidade] — faixas do menu de acerto do F1 25.
+export const CAMPOS = {
+  asaDianteira: ['Asa dianteira', 0, 50, 0, ''], asaTraseira: ['Asa traseira', 0, 50, 0, ''],
+  difAcelerando: ['Diferencial acelerando', 10, 100, 0, '%'], difSoltando: ['Diferencial sem acelerar', 10, 100, 0, '%'],
+  cambagemDianteira: ['Cambagem dianteira', -3.5, -2.5, 2, '°'], cambagemTraseira: ['Cambagem traseira', -2.2, -0.7, 2, '°'],
+  convergenciaDianteira: ['Convergência dianteira', 0, 0.5, 2, '°'], convergenciaTraseira: ['Convergência traseira', 0, 0.5, 2, '°'],
+  suspensaoDianteira: ['Suspensão dianteira', 1, 41, 0, ''], suspensaoTraseira: ['Suspensão traseira', 1, 41, 0, ''],
+  barraDianteira: ['Barra estabilizadora dianteira', 1, 21, 0, ''], barraTraseira: ['Barra estabilizadora traseira', 1, 21, 0, ''],
+  alturaDianteira: ['Altura dianteira', 10, 40, 0, ''], alturaTraseira: ['Altura traseira', 40, 100, 0, ''],
+  pressaoFreio: ['Pressão do freio', 80, 100, 0, '%'], balancoFreio: ['Balanço de freio (dianteira)', 50, 70, 0, '%'],
+  freioMotor: ['Freio motor', 0, 100, 0, '%'],
+  pressaoDD: ['Pressão pneu diant. direito', 22.5, 29.5, 1, ' psi'], pressaoDE: ['Pressão pneu diant. esquerdo', 22.5, 29.5, 1, ' psi'],
+  pressaoTD: ['Pressão pneu tras. direito', 20.5, 26.5, 1, ' psi'], pressaoTE: ['Pressão pneu tras. esquerdo', 20.5, 26.5, 1, ' psi'],
+};
+
+// Diferença de deriva dianteira − traseira (rad). Positivo = sai de frente. Ponto de partida, a calibrar com uso real.
+const SAI_DE_FRENTE = 0.02;
+const SAI_DE_TRASEIRA = -0.012;
+const JANELA_PNEU = [85, 105]; // °C no miolo, slicks
+
+export function acertoBase(pista, molhado) {
+  const valores = ACERTOS_BASE[pista]?.[molhado ? 1 : 0];
+  return valores ? Object.fromEntries(CAMPOS_BASE.map((c, i) => [c, valores[i]])) : null;
+}
+
+export const chaveAcerto = (a) => (a ? Object.keys(CAMPOS).map((c) => a[c]).join('|') : null);
+
+const faixa = (v) => (v < 130 ? 'lentas' : v < 200 ? 'médias' : 'rápidas');
+const pct = (x) => Math.round(x * 100);
+
+/**
+ * @param voltas voltas com o acerto em avaliação
+ * @param medidas por volta, lista de { curva, medida } (medirCurva)
+ */
+export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [] }) {
+  if (!voltas.length) return { sugestoes: [], sintomas: [] };
+  const sintomas = [];
+  const propostas = [];
+  const propor = (campo, delta, motivo, peso) => propostas.push({ campo, delta, motivo, peso });
+  const chuva = voltas.some((v) => ehPneuDeChuva(v.composto));
+
+  const passagens = medidas.flat();
+  const porFaixa = {};
+  for (const p of passagens) {
+    if (p.medida.equilibrio === null || p.medida.fora >= 3) continue;
+    (porFaixa[faixa(p.medida.vMin)] ??= []).push(p.medida.equilibrio);
+  }
+  for (const [nome, lista] of Object.entries(porFaixa)) {
+    if (lista.length < 3) continue;
+    const eq = mediana(lista);
+    if (eq > SAI_DE_FRENTE) {
+      const txt = `Sai de frente nas curvas ${nome}`;
+      sintomas.push({ texto: txt, valor: `${(eq * 57.3).toFixed(1)}° a mais de deriva na dianteira`, nivel: eq > 2 * SAI_DE_FRENTE ? 'alto' : 'medio' });
+      if (nome === 'lentas') { propor('barraDianteira', -2, txt, 60); propor('difSoltando', -5, txt, 50); }
+      else { propor('asaDianteira', nome === 'rápidas' ? 3 : 2, txt, 70); propor('barraDianteira', -1, txt, 40); }
+    } else if (eq < SAI_DE_TRASEIRA) {
+      const txt = `Sai de traseira nas curvas ${nome}`;
+      sintomas.push({ texto: txt, valor: `${(-eq * 57.3).toFixed(1)}° a mais de deriva na traseira`, nivel: eq < 2 * SAI_DE_TRASEIRA ? 'alto' : 'medio' });
+      if (nome === 'lentas') { propor('barraTraseira', -2, txt, 60); propor('difSoltando', 5, txt, 50); }
+      else { propor('asaTraseira', nome === 'rápidas' ? 3 : 2, txt, 70); propor('barraTraseira', -1, txt, 40); }
+    }
+  }
+
+  const freadas = passagens.filter((p) => p.medida.freada !== null && p.medida.pressao > 0.4);
+  const travadas = freadas.filter((p) => p.medida.trava > LIMITE_TRAVA).length / (freadas.length || 1);
+  if (freadas.length >= 5 && travadas > 0.2) {
+    const txt = `Trava a dianteira em ${pct(travadas)}% das freadas fortes`;
+    sintomas.push({ texto: 'Dianteira travando', valor: `${pct(travadas)}% das freadas fortes`, nivel: travadas > 0.4 ? 'alto' : 'medio' });
+    propor('balancoFreio', -1, txt, 65);
+    propor('pressaoFreio', -3, txt, 55);
+  }
+  const saidas = passagens.filter((p) => p.medida.vMin < 180);
+  const patinadas = saidas.filter((p) => p.medida.patina > LIMITE_PATINA).length / (saidas.length || 1);
+  if (saidas.length >= 5 && patinadas > 0.25) {
+    const txt = `Patina em ${pct(patinadas)}% das saídas de curva`;
+    sintomas.push({ texto: 'Traseira patinando', valor: `${pct(patinadas)}% das saídas`, nivel: patinadas > 0.5 ? 'alto' : 'medio' });
+    propor('difAcelerando', -10, txt, 65);
+    propor('suspensaoTraseira', -2, txt, 35);
+  }
+
+  // Temperatura do miolo dos pneus
+  if (!chuva) {
+    const comTemp = voltas.filter((v) => v.tempInt?.some((t) => t > 0));
+    if (comTemp.length) {
+      const eixo = (a, b) => media(comTemp.map((v) => (v.tempInt[a] + v.tempInt[b]) / 2));
+      for (const [nome, t, campos] of [['dianteiros', eixo(2, 3), ['pressaoDD', 'pressaoDE']], ['traseiros', eixo(0, 1), ['pressaoTD', 'pressaoTE']]]) {
+        const quente = t > JANELA_PNEU[1], frio = t < JANELA_PNEU[0];
+        if (!quente && !frio) continue;
+        const txt = `Pneus ${nome} ${quente ? 'quentes' : 'frios'} demais`;
+        sintomas.push({ texto: txt, valor: `${Math.round(t)} °C no miolo (ideal ${JANELA_PNEU.join(' a ')} °C)`, nivel: 'medio' });
+        for (const c of campos) propor(c, quente ? -0.6 : 0.6, txt, 45);
+      }
+    }
+  }
+
+  // Desgaste: compara eixos usando só voltas em que o pneu não foi trocado
+  const taxas = voltas.filter((v) => !v.box && v.desgasteIni && v.desgasteFim)
+    .map((v) => v.desgasteFim.map((x, i) => x - v.desgasteIni[i])).filter((t) => t.every((x) => x >= 0) && media(t) > 0.2);
+  if (taxas.length >= 3) {
+    const diant = media(taxas.map((t) => (t[2] + t[3]) / 2));
+    const tras = media(taxas.map((t) => (t[0] + t[1]) / 2));
+    if (diant > tras * 1.35) {
+      sintomas.push({ texto: 'Dianteira gasta mais que a traseira', valor: `${diant.toFixed(1)}% contra ${tras.toFixed(1)}% por volta`, nivel: 'medio' });
+      propor('barraDianteira', -1, 'Pneu dianteiro gasta mais rápido', 35);
+    } else if (tras > diant * 1.35) {
+      sintomas.push({ texto: 'Traseira gasta mais que a dianteira', valor: `${tras.toFixed(1)}% contra ${diant.toFixed(1)}% por volta`, nivel: 'medio' });
+      propor('difAcelerando', -5, 'Pneu traseiro gasta mais rápido', 35);
+    }
+  }
+
+  // Velocidade de reta contra os adversários
+  const meuRadar = Math.max(0, ...voltas.map((v) => v.radar ?? 0));
+  const rivais = radarRivais.filter((x) => x > 0);
+  if (meuRadar && rivais.length >= 5) {
+    const dif = meuRadar - mediana(rivais);
+    if (dif <= -6) {
+      sintomas.push({ texto: 'Lento de reta', valor: `${Math.round(-dif)} km/h abaixo da mediana do grid no radar`, nivel: dif < -12 ? 'alto' : 'medio' });
+      propor('asaTraseira', -2, 'Lento de reta', 45);
+      propor('asaDianteira', -2, 'Lento de reta', 45);
+    }
+  }
+
+  return { sintomas, sugestoes: acerto ? consolidar(propostas, acerto) : [] };
+}
+
+/** Junta propostas do mesmo item; quando se contradizem, fica só o saldo. */
+function consolidar(propostas, acerto) {
+  const porCampo = new Map();
+  for (const p of propostas) {
+    const x = porCampo.get(p.campo) ?? { campo: p.campo, delta: 0, peso: 0, motivos: new Set() };
+    x.delta += p.delta;
+    x.peso = Math.max(x.peso, p.peso);
+    x.motivos.add(p.motivo);
+    porCampo.set(p.campo, x);
+  }
+  const saida = [];
+  for (const { campo, delta, peso, motivos } of porCampo.values()) {
+    const [rotulo, min, max, casas, unidade] = CAMPOS[campo];
+    const de = acerto[campo];
+    if (de == null) continue;
+    const para = Number(limitar(de + delta, min, max).toFixed(casas));
+    if (Math.abs(para - de) < 0.01) continue; // já está no limite do menu
+    saida.push({ campo, rotulo, de, para, unidade, motivo: [...motivos].join('; '), peso });
+  }
+  return saida.sort((a, b) => b.peso - a.peso);
+}
+
+/** Desempenho de cada acerto usado, comparando só voltas limpas com o mesmo pneu. */
+export function compararAcertos(voltasLimpas) {
+  const grupos = new Map();
+  for (const v of voltasLimpas) {
+    if (!v.acerto) continue;
+    const chave = `${chaveAcerto(v.acerto)}#${v.composto}`;
+    const g = grupos.get(chave) ?? { acerto: v.acerto, composto: nomeComposto(v.composto), tempos: [], origem: `${v.nomeSessao}, volta ${v.numero}` };
+    g.tempos.push(v.tempo);
+    grupos.set(chave, g);
+  }
+  return [...grupos.values()].map(({ tempos, ...g }) => ({
+    ...g, voltas: tempos.length, melhor: Math.min(...tempos), mediana: Math.round(mediana(tempos)),
+  })).sort((a, b) => a.melhor - b.melhor);
+}
+
+/**
+ * Teste A/B: o acerto atual contra o anterior, só com voltas limpas do mesmo pneu.
+ * @param voltas voltas limpas em ordem cronológica, com `acerto` e `composto`
+ */
+export function testeAB(voltas) {
+  const comAcerto = voltas.filter((v) => v.acerto);
+  if (!comAcerto.length) return null;
+  const atual = comAcerto.at(-1);
+  const chaveB = chaveAcerto(atual.acerto);
+  const mesmoPneu = comAcerto.filter((v) => v.composto === atual.composto);
+  const b = mesmoPneu.filter((v) => chaveAcerto(v.acerto) === chaveB);
+  const anterior = mesmoPneu.findLast((v) => chaveAcerto(v.acerto) !== chaveB);
+  if (!anterior) return { faltaMudar: true, voltas: b.length };
+  const chaveA = chaveAcerto(anterior.acerto);
+  const a = mesmoPneu.filter((v) => chaveAcerto(v.acerto) === chaveA);
+  const resumo = (lista) => {
+    const t = lista.map((v) => v.tempo), m = mediana(t);
+    return { voltas: t.length, mediana: Math.round(m), melhor: Math.min(...t), ruido: Math.round(1.48 * mediana(t.map((x) => Math.abs(x - m)))) };
+  };
+  const ra = resumo(a), rb = resumo(b);
+  const mudancas = Object.keys(CAMPOS).filter((c) => anterior.acerto[c] !== atual.acerto[c])
+    .map((c) => ({ campo: c, rotulo: CAMPOS[c][0], de: anterior.acerto[c], para: atual.acerto[c] }));
+  const delta = rb.mediana - ra.mediana;
+  const ruido = Math.max(ra.ruido, rb.ruido, 80);
+  const faltam = Math.max(0, 3 - rb.voltas);
+  const veredito = faltam || ra.voltas < 3 ? 'faltam' : Math.abs(delta) <= ruido ? 'inconclusivo' : delta < 0 ? 'melhorou' : 'piorou';
+  const s = (ms) => (Math.abs(ms) / 1000).toFixed(2).replace('.', ',');
+  const texto = {
+    faltam: faltam ? `Dê mais ${faltam} ${faltam === 1 ? 'volta limpa' : 'voltas limpas'} com o acerto novo para comparar.` : 'O acerto anterior tem menos de 3 voltas limpas: a comparação não é confiável.',
+    inconclusivo: `Diferença de ${s(delta)} s, dentro da sua variação normal entre voltas (±${s(ruido)} s). Não dá para dizer que mudou.`,
+    melhorou: `O acerto novo é ${s(delta)} s mais rápido por volta, mais que a sua variação normal (±${s(ruido)} s). Mantenha a mudança.`,
+    piorou: `O acerto novo é ${s(delta)} s mais lento por volta, mais que a sua variação normal (±${s(ruido)} s). Volte ao valor anterior.`,
+  }[veredito];
+  return { antes: ra, depois: rb, mudancas, delta, ruido, veredito, texto, composto: nomeComposto(atual.composto) };
+}

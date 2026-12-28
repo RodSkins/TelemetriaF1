@@ -1,0 +1,12 @@
+dados/
+dados-demo/
+config.json
+node_modules/
+*.log
+voz/venv/
+voz/*.onnx
+voz/*.onnx.json
+# Diário e contexto de trabalho: citam detalhes deste PC, ficam só aqui
+contexto.md
+historico.md
+.claude/

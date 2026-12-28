@@ -1,0 +1,99 @@
+// Gráficos em SVG. Funções puras: recebem dados e devolvem texto.
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const f1 = (x) => Math.round(x * 10) / 10;
+
+export const CORES_PNEU = { 16: '#ef5350', 17: '#f5c542', 18: '#e8e8e8', 7: '#4cc35e', 8: '#4a9df0', 9: '#e8e8e8', 10: '#4a9df0', 15: '#4a9df0', 19: '#c77dff', 20: '#ef5350', 21: '#f5c542', 22: '#e8e8e8' };
+
+export function marcas(min, max, alvo = 4) {
+  const bruto = (max - min) / alvo || 1;
+  const p = 10 ** Math.floor(Math.log10(bruto));
+  const passo = [1, 2, 2.5, 5, 10].map((m) => m * p).find((x) => x >= bruto);
+  const lista = [];
+  for (let v = Math.ceil(min / passo) * passo; v <= max + passo * 1e-6; v += passo) lista.push(Number(v.toFixed(6)));
+  return lista;
+}
+
+export const MARGEM = { esq: 52, dir: 16, topo: 24, base: 22 };
+
+/**
+ * Linhas sobre um eixo X compartilhado.
+ * series: [{ cor, y: number[] (null = falha) }]; x: number[]; faixas: [{ de, ate, texto }]
+ */
+export function linhas({ largura, altura, titulo, x, series, yMin, yMax, formatoY = String, formatoX = String, marcasY, marcasX, faixas = [], zero, pontos = [], inverter, base = true }) {
+  const m = { ...MARGEM, base: base ? MARGEM.base : 6 };
+  const todos = series.flatMap((s) => s.y).filter((v) => v !== null && Number.isFinite(v));
+  if (!todos.length) return '';
+  let lo = yMin ?? todos.reduce((a, b) => Math.min(a, b), Infinity), hi = yMax ?? todos.reduce((a, b) => Math.max(a, b), -Infinity);
+  if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+  const x0 = x[0], x1 = x[x.length - 1] === x0 ? x0 + 1 : x[x.length - 1];
+  const px = (v) => m.esq + ((v - x0) / (x1 - x0)) * (largura - m.esq - m.dir);
+  const py = (v) => { const f = (v - lo) / (hi - lo); return m.topo + (inverter ? f : 1 - f) * (altura - m.topo - m.base); };
+  const partes = [`<text class="forte" x="${m.esq}" y="14">${esc(titulo)}</text>`];
+  for (const v of marcasY ?? marcas(lo, hi, altura < 110 ? 2 : 4)) {
+    partes.push(`<line x1="${m.esq}" x2="${largura - m.dir}" y1="${f1(py(v))}" y2="${f1(py(v))}" stroke="var(--grade)"/><text x="${m.esq - 8}" y="${f1(py(v) + 4)}" text-anchor="end">${esc(formatoY(v))}</text>`);
+  }
+  let ultimo = -Infinity;
+  for (const fx of faixas) {
+    if (fx.ate < x0 || fx.de > x1) continue;
+    const a = px(Math.max(x0, fx.de)), b = px(Math.min(x1, fx.ate));
+    partes.push(`<rect x="${f1(a)}" y="${m.topo}" width="${f1(Math.max(1, b - a))}" height="${altura - m.topo - m.base}" fill="#fff" opacity=".05"/>`);
+    const meio = (a + b) / 2;
+    if (fx.texto && base && meio - ultimo > 18) { partes.push(`<text x="${f1(meio)}" y="${altura - 6}" text-anchor="middle">${esc(fx.texto)}</text>`); ultimo = meio; }
+  }
+  if (base && !faixas.length) {
+    for (const v of marcasX ?? marcas(x0, x1, Math.max(2, Math.floor(largura / 110)))) partes.push(`<text x="${f1(px(v))}" y="${altura - 6}" text-anchor="middle">${esc(formatoX(v))}</text>`);
+  }
+  if (zero !== undefined && zero >= lo && zero <= hi) partes.push(`<line x1="${m.esq}" x2="${largura - m.dir}" y1="${f1(py(zero))}" y2="${f1(py(zero))}" stroke="var(--eixo)"/>`);
+  for (const s of series) {
+    let d = '', aberto = false;
+    s.y.forEach((v, i) => {
+      if (v === null || !Number.isFinite(v)) { aberto = false; return; }
+      d += `${aberto ? 'L' : 'M'}${f1(px(x[i]))} ${f1(py(v))}`;
+      aberto = true;
+    });
+    partes.push(`<path d="${d}" fill="none" stroke="${s.cor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+  }
+  for (const p of pontos) partes.push(`<circle cx="${f1(px(p.x))}" cy="${f1(py(p.y))}" r="5" fill="${p.cor}" stroke="var(--cartao)" stroke-width="2"/>`);
+  return `<svg width="${largura}" height="${altura}" viewBox="0 0 ${largura} ${altura}" role="img" aria-label="${esc(titulo)}">${partes.join('')}</svg>`;
+}
+
+const mistura = (a, b, f) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * f)).join()})`;
+/** Azul = mais rápido que a referência, cinza = igual, vermelho = perde tempo. */
+export function corPerda(ms, limite) {
+  const f = Math.min(1, Math.abs(ms) / limite);
+  return mistura([110, 110, 110], ms > 0 ? [235, 98, 99] : [51, 140, 237], f < 0.12 ? 0 : f);
+}
+
+/** Desenho da pista pintado pela perda em cada trecho. */
+export function mapaPista({ largura, altura, mapa, perdas, selecionada }) {
+  const { x, z } = mapa.tracado;
+  const min = (a) => a.reduce((p, q) => Math.min(p, q), Infinity), max = (a) => a.reduce((p, q) => Math.max(p, q), -Infinity);
+  const [x0, x1, z0, z1] = [min(x), max(x), min(z), max(z)];
+  const borda = 34;
+  const e = Math.min((largura - 2 * borda) / (x1 - x0 || 1), (altura - 2 * borda) / (z1 - z0 || 1));
+  const ox = (largura - (x1 - x0) * e) / 2, oz = (altura - (z1 - z0) * e) / 2;
+  const X = (i) => f1(ox + (x[i] - x0) * e), Z = (i) => f1(oz + (z[i] - z0) * e);
+  const caminho = (a, b) => { let d = ''; for (let i = a; i <= Math.min(b, x.length - 1); i++) d += `${i === a ? 'M' : 'L'}${X(i)} ${Z(i)}`; return d; };
+  const limite = Math.max(100, ...Object.values(perdas).map(Math.abs));
+  const partes = [`<path d="${caminho(0, x.length - 1)}Z" fill="none" stroke="#6e6e6e" stroke-width="5" stroke-linejoin="round"/>`];
+  for (const c of mapa.curvas) {
+    const perda = perdas[c.n] ?? 0;
+    const sel = c.n === selecionada;
+    partes.push(`<path data-curva="${c.n}" d="${caminho(c.segIni, c.segFim)}" fill="none" stroke="${corPerda(perda, limite)}" stroke-width="${sel ? 11 : 7}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    // Rótulo do lado de fora da curva: oposto ao meio da corda entre um ponto antes e um depois do ápice.
+    const a = Math.max(0, c.apice - 10), b = Math.min(x.length - 1, c.apice + 10);
+    const dx = x[c.apice] - (x[a] + x[b]) / 2, dz = z[c.apice] - (z[a] + z[b]) / 2, l = Math.hypot(dx, dz) || 1;
+    partes.push(`<text class="${sel ? 'forte' : ''}" data-curva="${c.n}" x="${f1(X(c.apice) + (dx / l) * 19)}" y="${f1(Z(c.apice) + (dz / l) * 19 + 4)}" text-anchor="middle">${c.n}</text>`);
+  }
+  for (const c of mapa.curvas) partes.push(`<path data-curva="${c.n}" d="${caminho(c.segIni, c.segFim)}" fill="none" stroke="transparent" stroke-width="26" style="cursor:pointer"/>`);
+  partes.push(`<circle cx="${X(0)}" cy="${Z(0)}" r="5" fill="var(--texto)" stroke="var(--cartao)" stroke-width="2"/>`);
+  return `<svg width="${largura}" height="${altura}" viewBox="0 0 ${largura} ${altura}" role="img" aria-label="Mapa da pista com a perda de tempo por curva">${partes.join('')}</svg>`;
+}
+
+export function barraStints(stints) {
+  const total = stints.reduce((s, x) => s + x.ate - x.de + 1, 0);
+  return `<div class="stints" role="img" aria-label="${esc(stints.map((s) => `${s.nome} da volta ${s.de} à ${s.ate}`).join(', '))}">${stints.map((s) => {
+    const n = s.ate - s.de + 1;
+    return `<span style="flex:${n};background:${CORES_PNEU[s.composto] ?? '#999'}">${n / total > 0.14 ? `${esc(s.nome)} · ${n}` : n / total > 0.05 ? n : ''}</span>`;
+  }).join('')}</div>`;
+}
