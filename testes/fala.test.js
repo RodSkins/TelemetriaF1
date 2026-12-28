@@ -20,6 +20,10 @@ test('diferenças de tempo, voltas e paradas como se fala no rádio', () => {
 test('voz local: nomes de pilotos trocados só como palavra inteira', () => {
   assert.equal(textoPiper('HAMILTON, P2. Ele pode tentar o undercut.'), 'Rêmilton, P2. Ele pode tentar o ândercâte.');
   assert.equal(textoPiper('NORRISON'), 'NORRISON');
+  assert.equal(textoPiper('RUSSELL à frente a 1,2 segundos.'), 'Rásseu, à frente, a 1,2 segundos.');
+  // Conferido nos fonemas da voz: sem isso saem "Piastrí", "Nórrris" e "Bortoléto".
+  assert.equal(textoPiper('PIASTRI atrás a 1,2 segundos. NORRIS, à sua frente, entrou no box.'), 'Piástri, atrás, a 1,2 segundos. Nóris, à sua frente, entrou no box.');
+  assert.equal(textoPiper('Ataque BORTOLETO. Defenda-se de STROLL.'), 'Ataque Bortolêto. Defenda-se de Stról.');
 });
 test('palavras que começam com m ou s não são confundidas com unidades', () => {
   const frase = 'Volta 1,9 segundos acima. Comece com 10 metros mais tarde, 3 marchas e 3 saídas.';

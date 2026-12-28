@@ -58,7 +58,7 @@ export function planoEnergia(grades, mapa, { atual = null, restantes = null, aut
   const kw = potencia(uteis);
   const g = uteis.at(-1);
   // Corrida: chega ao fim com a bateria vazia. Sem corrida: gasta o que recupera, sem descarregar.
-  const extra = restantes && atual !== null ? Math.max(0, atual - RESERVA) / restantes : 0;
+  const extra = restantes && atual !== null ? Math.max(0, atual - (restantes > 1 ? RESERVA : 0)) / restantes : 0;
   const orcamento = Math.min(ERS_CHEIO, recupera + extra);
   let resta = orcamento;
   // Gastar rende mais onde o carro está lento e a reta que vem é longa.
@@ -77,7 +77,7 @@ export function planoEnergia(grades, mapa, { atual = null, restantes = null, aut
   if (automatico) dicas.push('A assistência de ERS está ligada: o jogo decide sozinho quando gastar. O plano serve para quando você passar para o manual.');
   else {
     if (minimo > 1.2) dicas.push(`Sobram pelo menos ${n2(minimo)} MJ em todo ponto da volta. É potência parada: ${restantes ? 'gaste mais nas retas marcadas como "gastar".' : `numa volta rápida isolada, dá para gastar até ${n2(Math.min(ERS_CHEIO, recupera + minimo))} MJ. A tabela abaixo é o ritmo que você consegue repetir em toda volta.`}`);
-    if (gasta > recupera + 0.8 && minimo < 0.6) dicas.push(`Você gasta ${n2(gasta)} MJ e recupera ${n2(recupera)} MJ por volta. Assim a bateria acaba: guarde nas retas curtas.`);
+    if (gasta > recupera + 0.8 && minimo < 0.6 && restantes !== 1) dicas.push(`Você gasta ${n2(gasta)} MJ e recupera ${n2(recupera)} MJ por volta. Assim a bateria acaba: guarde nas retas curtas.`);
     const [melhor] = lista;
     if (melhor && melhor.nivel !== 'guardar' && melhor.gastoHoje < melhor.mj * 0.5) dicas.push(`A reta depois da ${melhor.depois} é onde a bateria mais rende, e você usa pouco ali.`);
   }
@@ -110,7 +110,7 @@ export class GuiaEnergia {
     // O modo vem primeiro e em frase própria: é o que o rádio já tem pronto e o piloto precisa ouvir antes.
     switch (e) {
       case 'sc': return { estado: e, modo: 0, texto: 'Modo nenhum. Safety car: recarregue a bateria.' };
-      case 'fim': return { estado: e, modo: 2, texto: `Modo volta rápida. Última volta: gaste os ${d.pct}% de bateria.` };
+      case 'fim': return { estado: e, modo: 2, texto: `Modo volta rápida. Última volta: ${d.pct >= 5 ? `gaste os ${d.pct}% de bateria` : 'use toda a bateria que entrar'}.` };
       case 'box': return { estado: e, modo: 2, texto: 'Modo volta rápida. Você entra no box nesta volta.' };
       case 'ataque': return { estado: e, modo: naReta ? forte : 1, alvo: d.nomeFrente, texto: `Modo ${MODOS_ERS[forte]} ${onde}. Ataque ${d.nomeFrente ?? 'o carro da frente'}. ${resto}` };
       case 'defesa': return { estado: e, modo: naReta ? forte : 1, alvo: d.nomeTras, texto: `Modo ${MODOS_ERS[forte]} ${onde}. Defenda-se de ${d.nomeTras ?? 'quem vem atrás'}. ${resto}` };
@@ -127,7 +127,8 @@ export class GuiaEnergia {
     if (!d.corrida) return d.statusPiloto === 1 ? 'rapida' : d.statusPiloto === 2 || d.statusPiloto === 3 ? 'preparo' : 'normal';
     if (d.sc) return 'sc';
     if (d.numVolta <= 1) return 'normal';
-    if (d.restantes === 1 && d.pct >= 5) return 'fim';
+    // Na última volta não há para que guardar: vale até a bandeirada, mesmo com a bateria no fim.
+    if (d.restantes !== null && d.restantes <= 1) return 'fim';
     if (d.boxNesta && d.pct >= 15) return 'box';
     const colado = (gap, estado) => gap > 0 && gap < (a === estado ? SOLTOU : COLADO) && d.pct >= (a === estado ? 12 : 25);
     if (colado(d.gapFrente, 'ataque')) return 'ataque';

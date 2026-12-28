@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node src/index.js --abrir",
     "demo": "node src/index.js --demo --abrir",
+    "empacotar": "node empacotar/empacotar.mjs",
     "test": "node --test testes/*.test.js"
   }
 }

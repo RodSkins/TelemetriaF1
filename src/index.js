@@ -16,12 +16,13 @@ import { VozLocal } from './voz.js';
 import { FRASES_COMUNS, textoPiper } from '../public/fala.js';
 
 const RAIZ = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PASTA = process.env.TELEMETRIA_PASTA || RAIZ; // sessões e configuração; na versão portátil, a pasta do .exe
 const demo = process.argv.includes('--demo');
 const abrir = process.argv.includes('--abrir');
 
 const PADRAO = { portaUDP: 20777, portaWeb: 3025, acessoNaRede: false };
 function lerConfig() {
-  const arquivo = path.join(RAIZ, 'config.json');
+  const arquivo = path.join(PASTA, 'config.json');
   if (!fs.existsSync(arquivo)) {
     fs.writeFileSync(arquivo, `${JSON.stringify(PADRAO, null, 2)}\n`);
     return PADRAO;
@@ -38,7 +39,7 @@ if (demo) { config.portaUDP += 1; config.portaWeb += 1; config.acessoNaRede = fa
 
 const url = `http://localhost:${config.portaWeb}`;
 
-const arm = new Armazenamento(path.join(RAIZ, demo ? 'dados-demo' : 'dados'));
+const arm = new Armazenamento(path.join(PASTA, demo ? 'dados-demo' : 'dados'));
 const gravador = new Gravador(arm);
 const servico = new Servico(arm, gravador);
 

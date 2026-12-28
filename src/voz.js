@@ -13,7 +13,8 @@ const ESPERA_ABERTURA = 90000; // a primeira frase inclui abrir o Python e carre
 export class VozLocal {
   constructor(pasta = path.join(RAIZ, 'voz')) {
     this.pasta = pasta;
-    this.python = path.join(pasta, 'venv', 'Scripts', 'python.exe');
+    const embutido = path.join(pasta, 'python', 'python.exe'); // o da versão portátil
+    this.python = fs.existsSync(embutido) ? embutido : path.join(pasta, 'venv', 'Scripts', 'python.exe');
     this.processo = null;
     this.fila = []; // pedidos à espera
     this.atual = null; // pedido que o processo está gerando

@@ -1,11 +1,11 @@
 // Junta gravação e análises: é o que o servidor e o modo ao vivo consultam.
-import { PASSO, detectarCurvas, reamostrar } from './analise/curvas.js';
+import { PASSO, descreverCurvas, detectarCurvas, reamostrar } from './analise/curvas.js';
 import { compararVoltas, medirCurva, prioridades, resumoRadio, voltaIdeal } from './analise/voltas.js';
 import { CAMPOS, acertoBase, chaveAcerto, compararAcertos, sugerirAcerto, testeAB } from './analise/acerto.js';
 import { ajustarAosRivais, alertasClima, calcularCombustivel, janelaDeParada, opcoesDeParada, planoClima, undercut, medirDegradacao, medirPerdaBox, planejar, planejarComMudanca, posicaoAposParada, regraDoisCompostos } from './analise/estrategia.js';
 import { analisarCorrida, analisarLargada } from './analise/corrida.js';
 import { analisarTecnica } from './analise/tecnica.js';
-import { assistencias, constancia, nivelIA, preparoVolta } from './analise/piloto.js';
+import { assistencias, constancia, dificuldadeDe, nivelIA, preparoVolta } from './analise/piloto.js';
 import { Engenheiro, relatorio } from './analise/engenheiro.js';
 import { resumoRivais, ritmoRecente, tabelaRivais } from './analise/rivais.js';
 import { GuiaEnergia, planoEnergia } from './analise/energia.js';
@@ -32,7 +32,41 @@ export class Servico {
       this.energiaCache = null;
     });
     gravador.on('retorno', () => { this.refAoVivo = null; });
-    gravador.on('sessao', () => { this.refAoVivo = null; this.ultimoDebrief = null; });
+    gravador.on('sessao', (s) => {
+      this.refAoVivo = null; this.ultimoDebrief = null;
+      // A dificuldade costuma ser a mesma de uma corrida para a outra: vale a última informada.
+      const { dificuldade } = arm.lerPreferencias();
+      if (dificuldade != null && s.dificuldadeInformada === undefined && this.#contraIA(s)) s.dificuldadeInformada = dificuldade;
+    });
+  }
+
+  #contraIA(s) { return !s.online && !s.contraRelogio; }
+
+  dificuldade(id) {
+    const s = this.sessao(id);
+    if (!s) return null;
+    return { sessaoId: s.id, atual: dificuldadeDe(s), doJogo: Boolean(s.dificuldadeIA), vale: this.#contraIA(s) };
+  }
+
+  /** O piloto diz em que dificuldade joga, quando o jogo não informa. Vale para esta sessão e para as próximas. */
+  informarDificuldade(id, valor) {
+    if (!Number.isInteger(valor) || valor < 0 || valor > 110) throw new Error('A dificuldade vai de 0 a 110');
+    const s = this.sessao(id);
+    if (!s) throw new Error('Sessão não encontrada');
+    s.dificuldadeInformada = valor;
+    if (s.voltas.length) this.arm.salvarSessao(s); // sem voltas, ela é salva junto com a primeira
+    this.arm.salvarPreferencias({ ...this.arm.lerPreferencias(), dificuldade: valor });
+    return this.dificuldade(id);
+  }
+
+  /** Mapa com as curvas numeradas e como reconhecer cada uma. */
+  mapaDaSessao(id) {
+    const s = this.sessao(id);
+    if (!s) return null;
+    const mapa = this.mapa(s);
+    if (!mapa) return { sessaoId: id, vazio: 'Complete uma volta inteira nesta pista para o app desenhar o mapa.' };
+    const sobre = descreverCurvas(mapa);
+    return { sessaoId: id, pista: s.nomePista, passo: PASSO, mapa: { ...mapa, curvas: mapa.curvas.map((c, i) => ({ ...c, ...sobre[i] })) } };
   }
 
   sessao(id) {
@@ -77,6 +111,7 @@ export class Servico {
     if (!amostras || !voltaCompleta(amostras.d, sessao.comprimento)) return null;
     const tempo = nome === 'rival' ? sessao.rivalMelhor?.tempo : sessao.vizinhos?.[nome]?.tempo ?? sessao.voltas.find((v) => v.numero === Number(nome))?.tempo;
     const g = reamostrar(amostras, sessao.comprimento, tempo);
+    g.cambioAutomatico = sessao.assistencias?.cambio === 3;
     this.cache.set(chave, g);
     if (this.cache.size > 80) this.cache.delete(this.cache.keys().next().value);
     return g;
@@ -293,7 +328,7 @@ export class Servico {
       sessao: resumoSessao(s), volta: v?.numero ?? null, tempo: v?.tempo ?? null, referencia, tecnica,
       voltas: completas.map((x) => ({ numero: x.numero, tempo: x.tempo })),
       preparo: corrida ? null : preparoVolta(v),
-      ia: nivelIA(s, limpas.map((x) => x.tempo), corrida),
+      dificuldade: this.dificuldade(s.id), ia: nivelIA(s, limpas.map((x) => x.tempo), corrida),
       assistencias: assistencias({ ...s.assistencias, tracao: s.tracao, abs: s.abs }, constancia(limpas.map((x) => x.tempo)), todas.length ? todas.filter((x) => !x.valida).length / todas.length : 0),
     };
   }
@@ -389,7 +424,7 @@ export class Servico {
   radio() {
     const g = this.gravador, s = g.sessao;
     const { volta, status, danos, tel } = g.eu;
-    if (!s || s.pista === undefined || s.resultado || !volta || !status || volta.resultado !== 2) return [];
+    if (!s || s.pista === undefined || s.resultado || g.congelada || !volta || !status || volta.resultado !== 2) return [];
     const corrida = ehCorrida(s.tipo);
     const vizinho = (pos) => (corrida ? g.carros.find((c, i) => i !== g.jogador && c?.volta?.posicao === pos && c.volta.resultado === 2) : null);
     const frente = vizinho(volta.posicao - 1), tras = vizinho(volta.posicao + 1);
@@ -416,8 +451,16 @@ export class Servico {
       danos: danos && { asa: Math.max(danos.asaDE, danos.asaDD), assoalho: danos.assoalho, difusor: danos.difusor, lateral: danos.lateral },
       desgaste, rodaGasta: desgastes.indexOf(desgaste), tempSup: tel?.tempPneuSup ?? null, bandeira: status.bandeira, sc: [1, 2].includes(g.info.safetyCar), plano, paradas: volta.paradas, guia,
       carros: tabela,
-      chovendo: s.clima >= 3, mudancaClima: this.#mudancaClima(s),
+      chovendo: s.clima >= 3, mudancaClima: this.#mudancaClima(s), saidaPista: this.#saidaPista(s),
     });
+  }
+
+  /** Última saída de pista, com o nome da curva quando o mapa já existe. */
+  #saidaPista(s) {
+    const f = this.gravador.saidaPista;
+    if (!f) return null;
+    if (this.saidaNomeada?.f !== f) this.saidaNomeada = { f, curva: this.mapa(s)?.curvas.find((c) => f.d / PASSO >= c.segIni && f.d / PASSO <= c.segFim)?.nome ?? null };
+    return { n: f.n, curva: this.saidaNomeada.curva };
   }
 
   /** Estratégia: durante a corrida, a partir de agora; fora dela, para uma corrida de `totalVoltas`. */
@@ -525,7 +568,7 @@ export class Servico {
     const piores = a.comparacao.trechos.filter((t) => t.perda >= 30).sort((x, y) => y.perda - x.perda).slice(0, 3);
     this.ultimoDebrief = {
       volta: volta.numero, tempo: volta.tempo, valida: volta.valida, referencia: a.referencia, trechos: piores,
-      frases: resumoRadio(volta, a.comparacao, a.referencia),
+      frases: resumoRadio(volta, a.comparacao, a.referencia), frasesSimples: resumoRadio(volta, a.comparacao, a.referencia, true),
     };
     return this.ultimoDebrief;
   }
@@ -542,7 +585,7 @@ export class Servico {
     const composto = this.gravador.eu.status?.compostoVisual;
     const ref = mapa && this.referencia(s, mapa, 'auto', { composto });
     this.refAoVivo = ref
-      ? { nome: ref.nome, grade: ref.grade, mapa, alvos: mapa.curvas.map((c) => ({ c, m: medirCurva((ref.refDe ?? (() => ref.grade))(c), c) })) }
+      ? { nome: ref.nome, grade: ref.grade, mapa, alvos: mapa.curvas.map((c, i) => ({ c, onde: descreverCurvas(mapa)[i].onde, m: medirCurva((ref.refDe ?? (() => ref.grade))(c), c) })) }
       : { vazia: true };
     return this.refAoVivo;
   }
@@ -602,7 +645,7 @@ export class Servico {
       const prox = ref.alvos.find(({ c }) => c.apice > i) ?? ref.alvos[0];
       const alvo = prox.m.freada;
       saida.proxima = {
-        nome: prox.c.nome, lado: prox.c.lado, vMin: Math.round(prox.m.vMin), marcha: prox.m.marcha,
+        n: prox.c.n, nome: prox.c.nome, lado: prox.c.lado, onde: prox.onde, vMin: Math.round(prox.m.vMin), marcha: prox.m.marcha,
         freadaEm: alvo === null ? null : Math.round((alvo - i) * PASSO), semFreio: alvo === null && !prox.m.semPedais, semAlvo: prox.m.semPedais,
       };
     }

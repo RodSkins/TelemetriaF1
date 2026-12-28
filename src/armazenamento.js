@@ -79,6 +79,9 @@ export class Armazenamento {
     fs.rmSync(path.join(this.#pasta(id), `volta-${Number(numero)}.json.gz`), { force: true });
   }
 
+  lerPreferencias() { return lerJson(path.join(this.raiz, 'preferencias.json')) ?? {}; }
+  salvarPreferencias(p) { gravar(path.join(this.raiz, 'preferencias.json'), JSON.stringify(p, null, 1)); }
+
   lerPista(chave) { return lerJson(path.join(this.pistas, `${Number(chave)}.json`)); }
   salvarPista(chave, mapa) { gravar(path.join(this.pistas, `${Number(chave)}.json`), JSON.stringify(mapa, null, 1)); }
   apagarPista(chave) { fs.rmSync(path.join(this.pistas, `${Number(chave)}.json`), { force: true }); }

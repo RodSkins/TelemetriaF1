@@ -35,8 +35,10 @@ export function textoFalado(texto) {
 /** O Piper lê palavras estrangeiras como se fossem portuguesas: aqui elas são escritas como se fala. */
 const PRONUNCIA = {
   'safety car': 'sêifti car', undercut: 'ândercâte', slick: 'islíque', megajoules: 'megajáules',
-  russell: 'Rássel', leclerc: 'Leclér', sainz: 'Sáins', norris: 'Nórris', lawson: 'Lósson', hulkenberg: 'Rúlkenbergue', hülkenberg: 'Rúlkenbergue', hamilton: 'Rêmilton',
-  bearman: 'Bírman', albon: 'Álbon', verstappen: 'Verstápen', doohan: 'Dúan', bottas: 'Bótas', lindblad: 'Líndblad', tsunoda: 'Tsunôda',
+  russell: 'Rásseu', leclerc: 'Leclér', sainz: 'Sáins', norris: 'Nóris', lawson: 'Lósson', hulkenberg: 'Rúlkenberg', hülkenberg: 'Rúlkenberg', hamilton: 'Rêmilton',
+  bearman: 'Bírman', albon: 'Álbon', verstappen: 'Verstápen', doohan: 'Dúan', bottas: 'Bótas', lindblad: 'Lindblá', tsunoda: 'Tsunôda',
+  piastri: 'Piástri', bortoleto: 'Bortolêto', stroll: 'Stról', zhou: 'Jôu', magnussen: 'Mágnussen', ricciardo: 'Ricárdo', schumacher: 'Xumárrer', sargeant: 'Sárdjan',
+  crawford: 'Cráufor', aron: 'Áron', fornaroli: 'Fornaróli', dunne: 'Dâni',
 };
 const ESTRANGEIRAS = new RegExp(`(?<![\\wÀ-ú])(${Object.keys(PRONUNCIA).join('|')})(?![\\wÀ-ú])`, 'gi');
 export const textoPiper = (texto) => textoFalado(texto).replace(ESTRANGEIRAS, (p) => PRONUNCIA[p.toLowerCase()]);

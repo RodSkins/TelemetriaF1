@@ -73,7 +73,7 @@ export class Engenheiro {
     // Sessão nova, ou app aberto no meio dela: só toma nota do que já aconteceu.
     if (!a || a.id !== e.id || e.numVolta < a.numVolta) {
       this.ditos.clear(); this.quente = [null, null]; this.gaps = {}; this.faixaComb = this.posDita = this.planoDito = undefined;
-      this.guiaVisto = { estado: 'normal', desde: e.agora }; this.guiaDito = null; this.modoDito = {};
+      this.saidas = {}; this.guiaVisto = { estado: 'normal', desde: e.agora }; this.guiaDito = null; this.modoDito = {};
       this.band = { cor: e.bandeira, desde: e.agora }; this.amarela = false;
       for (const [lim] of DESGASTE) if (e.desgaste >= lim) this.ditos.add(`desgaste-${lim}`);
       this.danos = { ...e.danos };
@@ -99,6 +99,11 @@ export class Engenheiro {
     if (e.stopGo > a.stopGo) dizer(`sg-${e.stopGo}`, 'avisos', 'Punição: parada de 10 segundos a cumprir.', 'alto');
     if (!e.corrida && e.invalida && !a.invalida && e.numVolta === a.numVolta) dizer(`anulada-${e.numVolta}`, 'avisos', 'Volta anulada.');
     saida.push(...this.#bandeiras(e, dizer));
+    if (e.saidaPista && e.saidaPista.n !== a.saidaPista?.n) {
+      const { curva } = e.saidaPista;
+      const vezes = curva ? (this.saidas[curva] = (this.saidas[curva] ?? 0) + 1) : 1;
+      saida.push({ nivel: 'info', tema: 'avisos', texto: `Você saiu da pista${curva ? `: ${curva}` : ''}. ${vezes > 1 ? `É a ${vezes}ª vez aqui: entre mais devagar.` : 'Calma na próxima curva, os pneus estão sujos.'}` });
+    }
 
     for (const [peca, onde] of PECAS) {
       const x = e.danos?.[peca] ?? 0;

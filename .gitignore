@@ -10,3 +10,4 @@ voz/*.onnx.json
 contexto.md
 historico.md
 .claude/
+dist/

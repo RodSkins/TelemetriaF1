@@ -90,6 +90,25 @@ export function mapaPista({ largura, altura, mapa, perdas, selecionada }) {
   return `<svg width="${largura}" height="${altura}" viewBox="0 0 ${largura} ${altura}" role="img" aria-label="Mapa da pista com a perda de tempo por curva">${partes.join('')}</svg>`;
 }
 
+/** Mapa pequeno: a curva em destaque e, ao vivo, onde você está. O traçado só é montado uma vez por mapa. */
+const tracados = new WeakMap();
+export function miniMapa({ mapa, passo, curva, distancia }) {
+  let base = tracados.get(mapa);
+  if (!base) {
+    const { x, z } = mapa.tracado;
+    const [x0, x1, z0, z1] = [Math.min(...x), Math.max(...x), Math.min(...z), Math.max(...z)];
+    const e = 100 / Math.max(x1 - x0, z1 - z0, 1);
+    const ponto = (i) => { const k = Math.max(0, Math.min(x.length - 1, Math.round(i))); return [f1((x[k] - x0) * e + 8), f1((z[k] - z0) * e + 8)]; };
+    const trecho = (a, b) => { let d = ''; for (let i = a; i < b; i += 3) d += `${d ? 'L' : 'M'}${ponto(i).join(' ')}`; return `${d}L${ponto(b).join(' ')}`; };
+    base = { ponto, trecho, todo: `${trecho(0, x.length - 1)}Z`, l: f1((x1 - x0) * e + 16), a: f1((z1 - z0) * e + 16) };
+    tracados.set(mapa, base);
+  }
+  const c = mapa.curvas.find((k) => k.n === curva), [ix, iy] = base.ponto(0);
+  const eu = distancia >= 0 ? base.ponto(distancia / passo) : null;
+  return `<svg class="mini-mapa" viewBox="0 0 ${base.l} ${base.a}" role="img" aria-label="${c ? `${esc(c.nome)} no mapa da pista` : 'Mapa da pista'}"><path d="${base.todo}" class="pista"/>
+    ${c ? `<path d="${base.trecho(Math.max(0, c.ini - 6), c.fim + 4)}" class="destaque"/>` : ''}<circle cx="${ix}" cy="${iy}" r="2.6" class="largada"/>${eu ? `<circle cx="${eu[0]}" cy="${eu[1]}" r="4.6" class="eu"/>` : ''}</svg>`;
+}
+
 export function barraStints(stints) {
   const total = stints.reduce((s, x) => s + x.ate - x.de + 1, 0);
   return `<div class="stints" role="img" aria-label="${esc(stints.map((s) => `${s.nome} da volta ${s.de} à ${s.ate}`).join(', '))}">${stints.map((s) => {

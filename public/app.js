@@ -1,5 +1,7 @@
-import { CORES_PNEU, MARGEM, barraStints, esc, linhas, mapaPista } from './graficos.js';
+import { CORES_PNEU, MARGEM, barraStints, esc, linhas, mapaPista, miniMapa } from './graficos.js';
+import { PALAVRAS, PASSOS_CURVA, desenhoCurva } from './aprender.js';
 import { PADRAO, PERFIS, QUANTO, dividirFrases, perfilAtual, recadosFalados, resumoFalado, ordenarVozes, escolherRecado, prioridade, textoFalado, textoPiper } from './fala.js';
+import { PARTES, desenhoCarro } from './carro.js';
 
 const $ = (s, raiz = document) => raiz.querySelector(s);
 const conteudo = $('#conteudo'), dica = $('#dica');
@@ -133,13 +135,13 @@ $('#sessoesPainel').addEventListener('click', async (e) => {
 document.addEventListener('click', (e) => { if (escolha.aberta && e.target.isConnected && !e.target.closest('.sessoes')) abrirSessoes(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && escolha.aberta) { abrirSessoes(false); $('#sessaoBotao').focus(); } });
 
-const telas = { vivo: telaVivo, engenheiro: telaEngenheiro, voltas: telaVoltas, pilotagem: telaPilotagem, acerto: telaAcerto, corrida: telaCorrida, rivais: telaRivais, estrategia: telaEstrategia, conexao: telaConexao };
-const TITULOS = { voltas: 'Voltas e curvas', pilotagem: 'Pilotagem', acerto: 'Acerto', corrida: 'Corrida', rivais: 'Rivais', estrategia: 'Estratégia' };
+const telas = { vivo: telaVivo, engenheiro: telaEngenheiro, voltas: telaVoltas, aprender: telaAprender, pilotagem: telaPilotagem, acerto: telaAcerto, corrida: telaCorrida, rivais: telaRivais, estrategia: telaEstrategia, conexao: telaConexao };
+const TITULOS = { voltas: 'Voltas e curvas', aprender: 'Como melhorar', pilotagem: 'Pilotagem', acerto: 'Acerto', corrida: 'Corrida', rivais: 'Rivais', estrategia: 'Estratégia' };
 async function desenhar() {
   const pedido = ++est.pedido, aba = est.aba;
   conteudo.classList.add('carregando');
   try {
-    if (!est.id && !['vivo', 'engenheiro', 'conexao'].includes(aba)) {
+    if (!est.id && !['vivo', 'engenheiro', 'aprender', 'conexao'].includes(aba)) {
       conteudo.innerHTML = cabeca(TITULOS[aba]) + vazio('Nenhuma volta gravada ainda', 'Ligue a telemetria no jogo e complete uma volta. A análise aparece aqui.', 'conexao', 'Ver como conectar');
     } else await telas[aba](() => pedido === est.pedido);
   } catch (e) {
@@ -155,15 +157,41 @@ const nivel = (x, aviso, critico) => (x >= critico ? 'critico' : x >= aviso ? 'a
 const estadoPneu = (t) => (t < 85 ? ['frio', 'frio'] : t <= 105 ? ['', 'ideal'] : t <= 115 ? ['quente', 'quente'] : ['critico', 'muito quente']);
 
 function telaVivo() {
-  conteudo.innerHTML = `${cabeca('Ao vivo', '<span id="vivoSub">Aguardando o jogo</span>')}<div id="alertas"></div>
+  conteudo.innerHTML = `${cabeca('Ao vivo', '<span id="vivoSub">Aguardando o jogo</span>')}<div id="pedeDificuldade"></div><div id="alertas"></div>
     <div class="vivo"><div class="grade" id="painel"></div><div class="lado"><aside class="cartao" id="engenheiro" aria-label="Recados do engenheiro"></aside>
     <section class="cartao"><h2>Perguntar ao engenheiro</h2><div class="pedidos">${PEDIDOS.map(([tipo, nome]) => `<button type="button" data-pedido="${tipo}">${nome}</button>`).join('')}</div>
     <p class="nota" id="resposta" role="status" style="margin-top:12px">A resposta sai em voz alta e aparece aqui.</p></section></div></div>`;
   for (const b of conteudo.querySelectorAll('[data-pedido]')) b.onclick = async () => {
     try { const { frases } = await api(`relatorio?tipo=${b.dataset.pedido}`); responder(frases); } catch (e) { $('#resposta').textContent = `Não foi possível responder: ${e.message}`; }
   };
-  pintarVivo(); pintarEngenheiro();
+  pintarVivo(); pintarEngenheiro(); pedirDificuldade();
 }
+
+// ---------- Mapa e dificuldade ----------
+/** Mapa da sessão em curso, para mostrar qual é a próxima curva. */
+async function carregarMapa(id, denovo = false) {
+  if (est.mapa?.sessaoId === id && !denovo) return;
+  est.mapa = { sessaoId: id };
+  try { const m = await api(`mapa?id=${encodeURIComponent(id)}`); if (est.mapa.sessaoId === id) est.mapa = m; } catch { /* sem mapa, a tela só não mostra o desenho */ }
+}
+const formDificuldade = (d) => `<form class="linha-form" data-dificuldade="${esc(d.sessaoId)}"><label class="campo">DIFICULDADE DA IA (0 A 110)<input type="number" name="valor" min="0" max="110" step="1" required inputmode="numeric" value="${d.atual ?? ''}"></label><button type="submit">Salvar</button><span class="ruim" role="alert"></span></form>`;
+async function pedirDificuldade() {
+  const id = est.quadro?.sessaoId, el = $('#pedeDificuldade');
+  if (!id || !el) return;
+  let d = null;
+  try { d = await api(`dificuldade?id=${encodeURIComponent(id)}`); } catch { return; }
+  if (!el.isConnected) return;
+  el.innerHTML = d.vale && d.atual === null ? `<section class="cartao pergunta"><div><b>Em que dificuldade você está jogando?</b><div class="nota">O jogo não informou. Com ela, o app diz se você já pode subir de nível. Fica salva para as próximas corridas.</div></div>${formDificuldade(d)}</section>` : '';
+}
+document.addEventListener('submit', async (e) => {
+  const f = e.target.closest('[data-dificuldade]');
+  if (!f) return;
+  e.preventDefault();
+  try {
+    await api('dificuldade', { id: f.dataset.dificuldade, valor: Number(f.elements.valor.value) });
+    if (est.aba === 'vivo') pedirDificuldade(); else desenhar();
+  } catch (erro) { $('[role=alert]', f).textContent = `${erro.message}.`; }
+});
 
 // ---------- Engenheiro (o que ele fala e com que voz) ----------
 function telaEngenheiro() {
@@ -172,6 +200,7 @@ function telaEngenheiro() {
       <div class="pedidos" role="group" aria-label="Perfis de comunicação">${PERFIS.map((p) => `<button type="button" data-perfil="${p.id}">${p.nome}</button>`).join('')}</div>
       <p class="nota" id="perfilSobre" role="status" style="margin:12px 0"></p>
       <label class="campo">QUANTO FALAR<select id="quanto">${QUANTO.map(([q, nome]) => `<option value="${q}">${nome}</option>`).join('')}</select></label>
+      <button type="button" class="chave" id="simples" style="margin-top:16px"><span class="trilho" aria-hidden="true"></span><span><b>Linguagem simples</b><small>diz onde fica cada curva e evita termos técnicos</small></span></button>
       <label class="campo" style="margin-top:16px">VOZ<select id="vozEscolha"></select></label>
       <p class="nota" style="margin-top:8px">Vozes marcadas com (online) precisam de internet e enviam o texto falado ao Google. O volume fica no alto da tela.</p></section>
     <section class="cartao c7"><h2>Assuntos</h2><p class="nota">Desligue o que não quer ouvir nem ver nos recados. O que você pergunta é sempre respondido.</p>
@@ -192,6 +221,7 @@ function telaEngenheiro() {
     falar([`Comunicação: ${p.nome.toLowerCase()}.`]);
   };
   $('#quanto').onchange = (e) => { quanto = e.target.value; guardarComunicacao(); };
+  $('#simples').onclick = () => { simples = !simples; localStorage.setItem('linguagemSimples', simples ? '1' : '0'); pintarComunicacao(); };
   $('#vozEscolha').onchange = (e) => {
     localStorage.setItem('vozRadio', e.target.value);
     semRede = semPiper = false;
@@ -207,6 +237,7 @@ const ASSUNTOS = [['curvas', 'Curvas e pilotagem', 'o que corrigir, no fim de ca
 const desligados = (() => { try { return new Set(JSON.parse(localStorage.getItem('assuntosDesligados')) ?? []); } catch { return new Set(); } })();
 const quer = (tema) => !desligados.has(tema);
 let quanto = QUANTO.some(([q]) => q === localStorage.getItem('quantoFalar')) ? localStorage.getItem('quantoFalar') : PADRAO.quanto;
+let simples = localStorage.getItem('linguagemSimples') !== '0';
 function guardarComunicacao() {
   localStorage.setItem('assuntosDesligados', JSON.stringify([...desligados]));
   localStorage.setItem('quantoFalar', quanto);
@@ -219,6 +250,7 @@ function pintarComunicacao() {
   const el = $('#quanto');
   if (!el) return;
   el.value = quanto;
+  $('#simples').setAttribute('aria-pressed', simples);
   $('#perfilSobre').textContent = atual ? atual.sobre : 'Personalizada: a sua combinação de assuntos.';
 }
 const MODOS_ERS = ['Nenhum', 'Normal', 'Volta rápida', 'Ultrapassagem'];
@@ -241,6 +273,7 @@ function pintarVivo() {
   if (!q) { painel.innerHTML = `<div class="c12">${vazio('Aguardando o jogo', 'Entre na pista com a telemetria ligada e os dados aparecem aqui.', 'conexao', 'Ver como conectar')}</div>`; return; }
   $('#vivoSub').textContent = `${q.pista} · ${q.tipo}${q.sc === 1 ? ' · safety car' : q.sc === 2 ? ' · safety car virtual' : ''}`;
   const p = q.proxima, d = q.delta;
+  const mapa = est.mapa?.sessaoId === q.sessaoId && est.mapa.mapa ? miniMapa({ ...est.mapa, curva: p?.n, distancia: q.distancia }) : '';
   const w = d == null ? 0 : Math.min(50, (Math.abs(d) / 2000) * 50);
   const freando = p && !p.semFreio && !p.semAlvo && p.freadaEm <= 0;
   painel.innerHTML = `
@@ -248,12 +281,12 @@ function pintarVivo() {
       <div class="heroi ${classeDif(d)}">${d == null ? '–' : dif(d, 2)}<small> s</small></div>
       <div class="barra-delta" aria-hidden="true"><i class="${classeDif(d)}" style="left:${d > 0 ? 50 : 50 - w}%;width:${w}%"></i></div>
       <div class="nota">${d == null ? 'Aparece depois da primeira volta limpa' : d > 0 ? 'atrás da referência' : 'à frente da referência'}${q.invalida ? ' · <span class="ruim">volta anulada</span>' : ''}</div></section>
-    <section class="cartao c4 estica"><div class="rotulo">Próxima curva</div>
-      ${p ? `<div class="valor">${esc(p.nome)} <span class="nota">à ${esc(p.lado)}</span></div>
+    <section class="cartao c4 estica"><div class="com-mapa"><div><div class="rotulo">Próxima curva</div>
+      ${p ? `<div class="valor">${esc(p.nome)} <span class="nota">à ${esc(p.lado)}</span></div><div class="nota">${esc(p.onde ?? '')}</div>
         <div class="freada ${freando ? 'ruim' : ''}">${p.semAlvo ? '<span class="nota">O ponto de freada aparece depois da sua primeira volta limpa</span>' : p.semFreio ? 'Sem freio' : freando ? '<b>Freie agora</b>' : `Freie em <b>${p.freadaEm} m</b>`}</div>
         ${p.semFreio || p.semAlvo ? '' : medidor(freando ? 100 : (1 - Math.min(p.freadaEm, 300) / 300) * 100, freando ? 'critico' : 'aviso')}
         <div class="chips"><span class="etiqueta">${p.marcha}ª marcha</span><span class="etiqueta">mínima de ${p.vMin} km/h</span></div>`
-    : '<div class="valor">–</div><div class="nota">Aparece depois da primeira volta limpa</div>'}</section>
+    : '<div class="valor">–</div><div class="nota">Aparece depois da primeira volta limpa</div>'}</div>${mapa}</div></section>
     <section class="cartao c4 estica">${q.corrida ? `<div class="linha"><span class="rotulo">Disputa</span><b class="valor" style="margin:0">P${q.posicao}</b></div>${vizinhoVivo('À frente', q.frente)}${vizinhoVivo('Atrás', q.tras)}`
     : `<div class="rotulo">Posição na sessão</div><div class="valor">P${q.posicao}</div><dl class="pares" style="margin-top:12px"><dt>Sua melhor</dt><dd>${tempo(q.melhor)}</dd><dt>Última</dt><dd>${tempo(q.ultima)}</dd></dl>`}</section>
     <section class="cartao c4 estica"><div class="velocimetro"><div><span class="grande">${q.velocidade}</span><span class="rotulo">km/h</span></div>
@@ -263,7 +296,7 @@ function pintarVivo() {
         <span class="nota">Bateria</span>${medidor((q.ers ?? 0) * 100)}<b>${Math.round((q.ers ?? 0) * 100)}%</b></div>${modoBateria(q.guia)}</section>
     <section class="cartao c4 estica"><div class="linha" style="margin-bottom:8px"><span class="rotulo">Pneus</span><span class="nota">${pneu(q.compostoId, q.composto ?? '–')} · ${quantas(q.idadePneu ?? 0, 'volta', 'voltas')}</span></div>
       <div class="pneus">${RODAS.map(([i, nome]) => { const g = q.desgaste?.[i] ?? 0; const [cls, palavra] = estadoPneu(q.tempInt[i]); return `<div class="pneu ${cls}"><span class="nota">${nome}</span><b>${q.tempInt[i]} °C</b><span class="nota">${palavra} · ${Math.round(g)}% gasto<br>freio ${q.tempFreios[i]} °C</span>${medidor(100 - g, nivel(g, 45, 70))}</div>`; }).join('')}</div></section>
-    <section class="cartao c4 estica">${estadoDoCarro(q.danos)}</section>
+    <section class="cartao c4 estica">${estadoDoCarro(q.danos, q.desgaste)}</section>
     <section class="cartao c12 faixa-dados">${dadosDaVolta(q).map(([nome, valor, extra, classe]) => `<div><span class="rotulo">${nome}</span><b class="${classe ?? ''}">${valor}</b><span class="nota">${extra ?? ''}</span></div>`).join('')}</section>`;
 }
 function vizinhoVivo(onde, c) {
@@ -287,25 +320,21 @@ function dadosDaVolta(q) {
     ['Clima', esc(q.tempoClima ?? '–'), q.mudaClima ? `${esc(q.mudaClima.nome.toLowerCase())} em ${q.mudaClima.minutos} min (${q.mudaClima.chuva}%)` : `pista ${q.tempPista} °C · ar ${q.tempAr} °C`],
   ];
 }
-// Carro visto de cima, frente para o alto: [chave, nome, forma]
-const PARTES = [['asaDE', 'Asa dianteira esquerda', 'M14 8h32v11H14z'], ['asaDD', 'Asa dianteira direita', 'M54 8h32v11H54z'], ['lateral', 'Laterais', 'M29 84h11v44H29zM60 84h11v44H60z'], ['assoalho', 'Assoalho', 'M24 78h3v56h-3zM73 78h3v56h-3z'],
-  ['motor', 'Motor', 'M42 112h16v26H42z'], ['cambio', 'Câmbio', 'M44 141h12v16H44z'], ['difusor', 'Difusor', 'M34 160h32v7H34z'], ['asaT', 'Asa traseira', 'M22 171h56v11H22z']];
-const RODAS_CARRO = [[2, 10, 32], [3, 76, 32], [0, 8, 138], [1, 74, 138]]; // roda, x, y
 const PECAS_MOTOR = { ice: 'Motor a combustão', mguk: 'MGU-K', mguh: 'MGU-H', es: 'Bateria (peça)', ce: 'Central eletrônica', tc: 'Turbo' };
 const gravidade = (x) => (x >= 40 ? 'critico' : x >= 10 ? 'aviso' : x > 0 ? 'leve' : '');
-function estadoDoCarro(d) {
+function estadoDoCarro(d, desgaste) {
   if (!d) return '<div class="rotulo">Estado do carro</div><p class="nota" style="margin-top:8px">O jogo ainda não enviou.</p>';
   const avarias = [
     ...PARTES.map(([k, nome]) => [nome, d[k]]),
-    ...RODAS.flatMap(([i, nome]) => [[`Pneu ${nome.toLowerCase()}`, d.pneus?.[i] ?? 0, 10], [`Freio ${nome.toLowerCase()}`, d.freios?.[i] ?? 0, 10], [`Bolhas no pneu ${nome.toLowerCase()}`, d.bolhas?.[i] ?? 0, 10]]),
+    // O jogo repete o desgaste no dano do pneu: só o que passa dele é batida ou furo.
+    ...RODAS.flatMap(([i, nome]) => [[`Pneu ${nome.toLowerCase()}`, (d.pneus?.[i] ?? 0) - (desgaste?.[i] ?? 0), 10], [`Freio ${nome.toLowerCase()}`, d.freios?.[i] ?? 0, 10], [`Bolhas no pneu ${nome.toLowerCase()}`, d.bolhas?.[i] ?? 0, 10]]),
     // Peças do motor gastam aos poucos em toda corrida: só interessam quando já pesam.
     ...Object.entries(PECAS_MOTOR).map(([k, nome]) => [`${nome}, desgaste`, d.pecas[k], 60]),
   ].filter(([, x, minimo = 1]) => x >= minimo).sort((a, b) => b[1] - a[1]);
   const falhas = [[d.estourado, 'Motor estourado'], [d.travado, 'Motor travado'], [d.falhaDRS, 'DRS com falha'], [d.falhaERS, 'Bateria (ERS) com falha']].filter(([x]) => x);
   const pior = falhas.length ? 'critico' : gravidade(avarias[0]?.[1] ?? 0);
   return `<div class="linha"><span class="rotulo">Estado do carro</span><span class="selo ${pior === 'critico' ? 'alto' : pior ? 'medio' : 'bom'}">${pior === 'critico' ? 'dano grave' : pior ? 'com dano' : 'inteiro'}</span></div>
-    <div class="carro"><svg viewBox="0 0 100 190" role="img" aria-label="Carro visto de cima, com as partes danificadas em destaque"><path class="corpo" d="M46 19h8l5 58v36H41V77z"/>
-      ${PARTES.map(([k, nome, forma]) => `<path class="${gravidade(d[k])}" d="${forma}"><title>${nome}: ${d[k]}%</title></path>`).join('')}${RODAS_CARRO.map(([i, x, y]) => `<rect class="${gravidade(d.pneus?.[i] ?? 0)}" x="${x}" y="${y}" width="${y > 100 ? 18 : 14}" height="30" rx="4"/>`).join('')}</svg>
+    <div class="carro">${desenhoCarro((k) => (typeof k === 'number' ? nivel(Math.max(desgaste?.[k] ?? 0, d.pneus?.[k] ?? 0), 45, 70) : gravidade(d[k])), (k) => (typeof k === 'number' ? `Pneu ${RODAS.find(([i]) => i === k)[1].toLowerCase()}: ${Math.round(desgaste?.[k] ?? 0)}% gasto` : `${d[k]}%`))}
     <ul class="avarias">${falhas.map(([, nome]) => `<li class="ruim"><b>${nome}</b></li>`).join('')}${avarias.slice(0, 6).map(([nome, x]) => `<li><span>${nome}</span><b class="${x >= 40 ? 'ruim' : ''}">${Math.round(x)}%</b></li>`).join('')}${falhas.length || avarias.length ? '' : '<li class="nota">Nenhum dano.</li>'}</ul></div>`;
 }
 function pintarEngenheiro() {
@@ -321,8 +350,8 @@ function pintarEngenheiro() {
   if (alertas) alertas.innerHTML = (e?.aoVivo ? e.alertas : []).filter((a) => quer(a.tema)).map(cartaoAlerta).join('');
 }
 const cartaoAlerta = (a) => `<div class="cartao alerta ${a.nivel}"><b>${a.nivel === 'alto' ? 'Urgente' : 'Atenção'}:</b> ${esc(a.texto)}</div>`;
-const itemTrecho = (t, maximo) => `<li><div class="linha"><b>${esc(t.nome)}</b><b class="ruim num">${dif(t.perda, 2)} s</b></div>${barraPerda(t.perda, maximo)}
-  ${t.causas[0] ? `<div>${esc(t.causas[0].titulo)}</div><div class="nota">${esc(t.causas[0].detalhe)}</div><p class="acao">${esc(t.causas[0].acao)}</p>` : ''}</li>`;
+const itemTrecho = (t, maximo) => `<li><div class="linha"><span><b>${esc(t.nome)}</b>${t.onde ? ` <span class="nota">à ${esc(t.lado)}, ${esc(t.onde)}</span>` : ''}</span><b class="ruim num">${dif(t.perda, 2)} s</b></div>${barraPerda(t.perda, maximo)}
+  ${t.causas[0] ? `<div>${esc(t.causas[0].titulo)}</div><div class="nota">${esc(simples && t.causas[0].simples ? t.causas[0].simples.oque : t.causas[0].detalhe)}</div><p class="acao">${esc(simples && t.causas[0].simples ? t.causas[0].simples.faca : t.causas[0].acao)}</p>` : ''}</li>`;
 
 // ---------- Voltas e curvas ----------
 async function telaVoltas(vigente) {
@@ -483,6 +512,38 @@ function mostrarDica(html, x, y) {
   dica.style.top = `${Math.max(8, Math.min(y + 12, innerHeight - a - 8))}px`;
 }
 
+// ---------- Como melhorar (para quem está começando) ----------
+async function telaAprender(vigente) {
+  const id = est.id;
+  const [a, m] = id ? await Promise.all([api(`analise?${new URLSearchParams({ id })}`), api(`mapa?id=${encodeURIComponent(id)}`)]) : [null, null];
+  if (!vigente()) return;
+  const treinar = (a?.prioridades ?? []).filter((p) => p.perda >= 30 && p.causa?.simples).slice(0, 3);
+  const sobre = Object.fromEntries((m?.mapa?.curvas ?? []).map((c) => [c.n, c]));
+  const licao = (p, i) => { const s = p.causa.simples; return `<li class="licao"><div class="com-mapa"><div><div class="linha"><span><span class="ordem">${i + 1}</span><b>${esc(p.nome)}</b> <span class="nota">à ${esc(p.lado)}, ${esc(sobre[p.n]?.onde ?? '')}</span></span><b class="ruim num">${dif(p.perda, 2)} s</b></div>
+    <dl class="passos"><dt>O que aconteceu</dt><dd>${esc(s.oque)}</dd><dt>Faça assim</dt><dd><b>${esc(s.faca)}</b></dd><dt>Deu certo se</dt><dd>${esc(s.sinal)}</dd></dl></div>${m?.mapa ? miniMapa({ ...m, curva: p.n }) : ''}</div></li>`; };
+  conteudo.innerHTML = `${cabeca('Como melhorar', id ? subSessao() : 'O básico de uma volta rápida, sem termos complicados.')}<div class="grade">
+    <section class="cartao c12"><h2>As suas curvas para treinar</h2>${treinar.length ? `<p class="nota" style="margin-bottom:12px">Treine uma por vez, começando pela primeira. O tempo ao lado é quanto você perde nela por volta.</p><ol class="lista">${treinar.map(licao).join('')}</ol>`
+      : `<p class="nota">${esc(!id ? 'Complete duas voltas na pista e as suas curvas aparecem aqui, explicadas passo a passo.' : a.vazio ?? 'Nenhuma curva com perda relevante. Você está perto da sua melhor volta em todas elas.')}</p>`}</section>
+    <section class="cartao c12"><h2>Toda curva tem quatro passos</h2><div class="licao-curva">${desenhoCurva()}<ol class="lista">${PASSOS_CURVA.map(([cor, nome, texto], i) => `<li><span class="ordem passo-${cor}">${i + 1}</span><b>${nome}</b><div>${texto}</div></li>`).join('')}</ol></div>
+      <p class="acao">A regra mais importante: é melhor entrar devagar e sair rápido do que entrar rápido e sair devagar. A velocidade da saída acompanha você na reta inteira.</p></section>
+    ${m?.mapa ? `<section class="cartao c7 estica"><h2>Qual curva é qual</h2><p class="nota">A bolinha branca é a linha de chegada. Clique em um número para ver como reconhecer a curva.</p><div id="mapa"></div><div id="qualCurva" role="status"></div></section>
+    <section class="cartao c5 estica"><h2>Na ordem da volta</h2><ol class="lista curvas-ordem">${m.mapa.curvas.map((c) => `<li><button type="button" class="link" data-ver-curva="${c.n}"><b>${esc(c.nome)}</b></button> <span class="nota">à ${esc(c.lado)}, ${esc(c.onde)}</span></li>`).join('')}</ol></section>` : ''}
+    <section class="cartao c12"><h2>Palavras que o engenheiro usa</h2><dl class="palavras">${PALAVRAS.map(([p, t]) => `<div><dt>${p}</dt><dd>${t}</dd></div>`).join('')}</dl></section></div>`;
+  if (!m?.mapa) return;
+  let escolhida = treinar[0]?.n ?? 1;
+  const perdas = Object.fromEntries((a?.prioridades ?? []).map((p) => [p.n, p.perda]));
+  const pintar = () => {
+    const c = sobre[escolhida];
+    $('#mapa').innerHTML = mapaPista({ largura: larguraDe($('#mapa')), altura: 380, mapa: m.mapa, perdas, selecionada: escolhida });
+    $('#qualCurva').innerHTML = `<p><b>${esc(c.nome)}</b>: ${c.tipo === 'retorno fechado' ? 'um retorno fechado' : `curva ${esc(c.tipo)}`} à ${esc(c.lado)}, ${esc(c.onde)}.${c.reta >= 300 ? ` A reta antes dela tem ${Math.round(c.reta / 10) * 10} m.` : ''} Você passa por ela a uns ${c.velApice} km/h.</p>`;
+  };
+  const ver = (e) => { const el = e.target.closest('[data-curva], [data-ver-curva]'); if (el) { escolhida = Number(el.dataset.curva ?? el.dataset.verCurva); pintar(); } };
+  $('#mapa').addEventListener('click', ver);
+  $('.curvas-ordem').addEventListener('click', ver);
+  pintar();
+  est.repintar = pintar;
+}
+
 // ---------- Acerto ----------
 const GRUPOS_ACERTO = [
   ['Aerodinâmica', ['asaDianteira', 'asaTraseira']], ['Transmissão', ['difAcelerando', 'difSoltando']],
@@ -529,8 +590,9 @@ async function telaPilotagem(vigente) {
   const t = p.tecnica, ia = p.ia, a = p.assistencias;
   const filtro = p.voltas.length ? `<div class="filtros"><label class="campo">VOLTA ANALISADA<select id="fVolta">${p.voltas.map((v) => `<option value="${v.numero}" ${v.numero === p.volta ? 'selected' : ''}>Volta ${v.numero} · ${tempo(v.tempo)}</option>`).join('')}</select></label></div>` : '';
   const s1 = (ms) => num(ms / 1000, 1);
-  const textoIA = !ia ? '' : Math.abs(ia.sugerido - ia.atual) < 2 ? 'A dificuldade está no ponto: você anda no ritmo do meio do pelotão.'
-    : `Você é ${num(Math.abs(ia.diferenca) / 1000, 2)} s por volta mais ${ia.diferenca > 0 ? 'rápido' : 'lento'} que o meio do pelotão. ${ia.diferenca > 0 ? 'Suba' : 'Baixe'} para cerca de ${ia.sugerido}.${Math.abs(ia.pontos) > 15 ? ' A diferença pede mais que isso, mas mude no máximo 15 pontos por vez e meça de novo.' : ''}`;
+  const mudar = ia && (ia.sugerido === null ? ia.passo : ia.sugerido - ia.atual);
+  const textoIA = !ia ? '' : Math.abs(mudar) < 2 ? 'A dificuldade está no ponto: você anda no ritmo do meio do pelotão.'
+    : `Você é ${num(Math.abs(ia.diferenca) / 1000, 2)} s por volta mais ${ia.diferenca > 0 ? 'rápido' : 'lento'} que o meio do pelotão. ${ia.diferenca > 0 ? 'Suba' : 'Baixe'} ${ia.sugerido === null ? `cerca de ${Math.abs(ia.passo)} pontos` : `para cerca de ${ia.sugerido}`}.${Math.abs(ia.pontos) > 15 ? ' A diferença pede mais que isso, mas mude no máximo 15 pontos por vez e meça de novo.' : ''}`;
   conteudo.innerHTML = `${cabeca('Pilotagem', subSessao(), filtro)}<div class="grade">
     ${t ? `${indicador('Rolando sem pedal', `${s1(t.inercia.ms)} s`, `${num(t.inercia.pct, 1)}% da volta${t.inercia.refMs == null ? '' : ` · referência: ${s1(t.inercia.refMs)} s`}`, t.inercia.refMs != null && t.inercia.ms - t.inercia.refMs >= 300 ? 'ruim' : '')}
     ${indicador('Freadas fortes', t.freio.zonas, `pico médio de ${t.freio.pico ?? 0}% · pedal solto de uma vez: ${t.freio.bruscas} · pisada lenta: ${t.freio.lentas}`, t.freio.bruscas + t.freio.lentas >= 2 ? 'ruim' : '')}
@@ -540,7 +602,8 @@ async function telaPilotagem(vigente) {
       <ul class="lista">${t.dicas.map((d) => `<li><b>${esc(d.titulo)}</b><div class="nota">${esc(d.detalhe)}</div><p class="acao">${esc(d.acao)}</p></li>`).join('') || '<li>Nenhum vício claro de pedal ou câmbio nesta volta. O tempo a ganhar está nas curvas: veja Voltas e curvas.</li>'}</ul></section>`
     : `<div class="c12">${vazio('Ainda não dá para avaliar a técnica', 'Complete uma volta inteira sem passar pelo box.')}</div><div class="c7"></div>`}
     <section class="cartao c5 estica"><h2>Preparo da volta rápida</h2>${p.preparo ? `<p class="nota" style="margin-bottom:12px">Como a volta ${p.volta} começou e terminou.</p><ul class="lista">${itensAvaliados(p.preparo)}</ul>` : `<p class="nota">${p.sessao.corrida ? 'Vale para treino, classificação e contrarrelógio. Escolha uma dessas sessões no topo.' : 'Aparece depois de uma volta rápida completa.'}</p>`}</section>
-    <section class="cartao c5 estica"><h2>Dificuldade da IA</h2>${ia ? `<div class="linha"><span class="valor">${ia.atual} → <span class="${ia.sugerido === ia.atual ? '' : 'voce'}">${ia.sugerido}</span></span></div><p style="margin-top:8px">${textoIA}</p>
+    <section class="cartao c5 estica"><h2>Dificuldade da IA</h2>${p.dificuldade.vale && !p.dificuldade.doJogo ? formDificuldade(p.dificuldade) : ''}${ia ? `${ia.sugerido === null ? '' : `<div class="linha"><span class="valor">${ia.atual} → <span class="${ia.sugerido === ia.atual ? '' : 'voce'}">${ia.sugerido}</span></span></div>`}<p style="margin-top:8px">${textoIA}</p>
+      ${ia.previsao.length ? `<div class="rolagem"><table><thead><tr><th>Dificuldade</th><th class="n">Meio do pelotão</th><th class="n">Você (${tempo(ia.meu)})</th></tr></thead><tbody>${ia.previsao.map((x) => `<tr class="${x.nivel === ia.sugerido ? 'atual' : ''}"><td>${x.nivel}${x.nivel === ia.atual ? ' <span class="nota">hoje</span>' : x.nivel === ia.sugerido ? ' <span class="nota">sugerida</span>' : ''}</td><td class="n">${tempo(x.tempo)}</td><td class="n">${dif(ia.meu - x.tempo, 1)} s</td></tr>`).join('')}</tbody></table></div>` : ''}
       <p class="nota" style="margin-top:8px">Comparação pelo ${esc(ia.medida)}, contra ${ia.carros} carros da IA. Estimativa: cada ponto vale cerca de 0,1% do tempo de volta.</p>` : '<p class="nota">Aparece em sessões contra a IA, depois de algumas voltas limpas suas e dela.</p>'}</section>
     <section class="cartao c7 estica"><h2>Assistências</h2>${a ? `${a.proximo ? `<div class="linha"><span><span class="rotulo">Próximo passo</span><br><b>${esc(a.proximo.nome)}</b></span><span class="de-para">${esc(a.proximo.de)} → <b>${esc(a.proximo.para)}</b></span></div><div class="nota" style="margin-top:8px">${esc(a.proximo.motivo)}</div>
       <p class="acao">${a.pronto ? `Seu ritmo já é regular (±${num(a.constancia / 1000, 2)} s entre voltas): pode dar este passo.` : esc(a.motivoEspera)}</p>` : '<p>Você já corre sem nenhuma ajuda.</p>'}
@@ -868,10 +931,16 @@ function ligarFluxo() {
     pintarConexao();
     if (est.aba === 'conexao' && mudou) telaConexao();
   });
-  ouvir('quadro', (q) => { est.quadro = q; if (est.aba === 'vivo') pintarVivo(); });
+  ouvir('quadro', (q) => {
+    const nova = est.quadro?.sessaoId !== q.sessaoId;
+    est.quadro = q;
+    if (nova) { carregarMapa(q.sessaoId); if (est.aba === 'vivo') pedirDificuldade(); }
+    if (est.aba === 'vivo') pintarVivo();
+  });
   ouvir('sessao', async ({ id }) => {
     est.debrief = est.estrategia = est.rivais = null; est.radio = [];
     if (est.aba === 'vivo') pintarEngenheiro();
+    if (est.aba === 'vivo') pedirDificuldade();
     await carregarSessoes(id);
     est.volta = ''; est.curva = null;
     if (!['vivo', 'engenheiro', 'conexao'].includes(est.aba)) desenhar();
@@ -900,7 +969,8 @@ function ligarFluxo() {
     if (est.aba === 'vivo') pintarEngenheiro();
   });
   ouvir('volta', async ({ sessaoId, debrief }) => {
-    if (debrief) { est.debrief = debrief; const frases = quer('curvas') ? resumoFalado(debrief.frases, quanto) : []; if (frases.length) falar(frases, { prioridade: prioridade({ tema: 'curvas' }), tema: 'curvas' }); }
+    if (debrief) { est.debrief = debrief; const frases = quer('curvas') ? resumoFalado(simples ? debrief.frasesSimples : debrief.frases, quanto) : []; if (frases.length) falar(frases, { prioridade: prioridade({ tema: 'curvas' }), tema: 'curvas' }); }
+    if (!est.mapa?.mapa) carregarMapa(sessaoId, true);
     // Quem está vendo outra sessão ou uma volta escolhida não é interrompido.
     const acompanhando = !est.id || est.id === sessaoId || est.aba === 'vivo';
     await carregarSessoes(acompanhando ? sessaoId : null);
@@ -912,7 +982,7 @@ function ligarFluxo() {
 }
 
 let espera;
-addEventListener('resize', () => { clearTimeout(espera); espera = setTimeout(() => { if (['voltas', 'corrida', 'estrategia'].includes(est.aba)) est.repintar?.(); }, 150); });
+addEventListener('resize', () => { clearTimeout(espera); espera = setTimeout(() => { if (['voltas', 'aprender', 'corrida', 'estrategia'].includes(est.aba)) est.repintar?.(); }, 150); });
 
 (async () => {
   [est.conexao] = await Promise.all([api('estado'), carregarSessoes()]);

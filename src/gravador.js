@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { ID } from './protocolo.js';
+import { saiuMesmo } from './analise/curvas.js';
 import { INFRACOES, PUNICOES, ehCorrida, nomePiloto, nomePista, superficieFora } from './constantes.js';
 
 const COLUNAS_JOGADOR = [
@@ -53,6 +54,10 @@ export class Gravador extends EventEmitter {
     this.anunciada = false;
     this.retornos = 0; // vezes que o jogador voltou no tempo
     this.tempoSessao = 0;
+    this.saidaPista = null; // última vez em que o jogador saiu da pista: { n, volta, d, ms, rodas }
+    this.fora = null;
+    this.acabou = false; // cruzou a chegada, ou o resultado já veio
+    this.congelada = false; // depois disso o relógio do jogo voltou: é replay, não é você dirigindo
   }
 
   /** Dados desta sessão ainda estão chegando do jogo. */
@@ -75,8 +80,8 @@ export class Gravador extends EventEmitter {
       if (this.quadro - cab.quadroGeral < 300 && cab.quadroGeral > 0) return;
       this.linhas.clear();
       this.recebidos.clear();
-      this.encerrada = false;
-      this.sessao.resultado = null;
+      if (this.acabou) this.congelada = true; // o que já foi corrido só some se a corrida recomeçar de verdade
+      else this.#recomecar();
       this.quadro = cab.quadroGeral;
     } else if (cab.quadroGeral > this.quadro) {
       this.#fecharQuadro();
@@ -185,19 +190,43 @@ export class Gravador extends EventEmitter {
   finalizar() {
     if (!this.sessao || this.encerrada || !this.sessao.voltas.length) return;
     this.arm.salvarSessao(this.sessao);
-    if (this.sessao.resultado) this.encerrada = true;
+    if (this.sessao.resultado) this.encerrada = this.acabou = true;
     this.emit('fim', this.sessao);
   }
 
   /** Todos os pacotes de um quadro chegam juntos; só então a amostra está completa. */
   #fecharQuadro() {
     const r = this.recebidos;
+    if (this.congelada) {
+      const { volta, tel } = this.eu;
+      if (volta?.numVolta !== 1 || volta.resultado !== 2 || volta.tempoAtual > 3000 || !tel || tel.velocidade > 30) { r.clear(); return; }
+      this.#recomecar();
+    }
     // Depois do resultado o jogo pode passar o replay: não é mais você dirigindo.
     if (!this.encerrada && this.info && r.has(ID.volta) && r.has(ID.telemetria)) {
       for (let i = 0; i < this.carros.length; i++) if (this.carros[i]?.volta) this.#amostrar(i);
       if (ehCorrida(this.sessao.tipo)) this.#gravarLargada();
     }
     r.clear();
+  }
+
+  #recomecar() {
+    this.encerrada = this.acabou = this.congelada = false;
+    this.sessao.resultado = null;
+    this.fora = null;
+  }
+
+  /** Percebe a saída de pista quando o carro já voltou, para o aviso não atrapalhar quem está corrigindo. */
+  #vigiarPista(volta, tel) {
+    const rodas = tel.superficie.filter(superficieFora).length, agora = this.tempoSessao;
+    if (rodas >= 2 && !volta.statusBox) {
+      this.fora ??= { ini: agora, d: volta.distancia, volta: volta.numVolta, rodas };
+      Object.assign(this.fora, { ultimo: agora, rodas: Math.max(this.fora.rodas, rodas) });
+    } else if (this.fora && agora - this.fora.ultimo > 600) {
+      const { ini, ultimo, ...f } = this.fora;
+      if (saiuMesmo(f.rodas, ultimo - ini)) this.saidaPista = { n: (this.saidaPista?.n ?? 0) + 1, ...f, ms: ultimo - ini };
+      this.fora = null;
+    }
   }
 
   #novaLinha(i, numVolta) {
@@ -239,9 +268,11 @@ export class Gravador extends EventEmitter {
     if (linha && volta.resultado === 3) {
       this.#concluir(i, linha, volta);
       linha.terminou = true;
+      if (souEu && ehCorrida(this.sessao.tipo)) this.acabou = true;
       return;
     }
     if (volta.resultado !== 2) return;
+    if (souEu) this.#vigiarPista(volta, tel);
     linha ??= this.#novaLinha(i, volta.numVolta);
     const b = linha.buffer;
 
@@ -311,6 +342,7 @@ export class Gravador extends EventEmitter {
 
   #avisarRetorno(volta) {
     this.retornos++;
+    this.fora = null;
     this.emit('retorno', { sessao: this.sessao, volta: volta.numVolta });
   }
 

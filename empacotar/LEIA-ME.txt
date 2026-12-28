@@ -1,0 +1,29 @@
+TELEMETRIA F1 25 - versão portátil
+
+COMO ABRIR
+1. Extraia o .zip inteiro para uma pasta sua, como Documentos. Não abra de dentro do .zip.
+2. Abra "Telemetria F1.exe".
+   Se o Windows avisar que não reconhece o programa: Mais informações > Executar assim mesmo.
+   Isso acontece porque o programa não tem assinatura digital paga.
+3. Para conhecer sem o jogo, abra "Demonstracao.bat".
+
+NO F1 25
+Em Configurações de telemetria: Telemetria UDP ligada, endereço 127.0.0.1, porta 20777.
+A tela Conexão do aplicativo mostra a lista completa.
+
+PRECISA DE
+Windows 10 ou 11 de 64 bits, com Edge, Chrome ou Brave instalado. Nada mais: a voz já vem junto e funciona sem internet.
+
+SEUS DADOS
+As sessões ficam na pasta "dados" e as opções em "config.json", ao lado do programa.
+Já usava a versão do projeto? Copie a pasta "dados" dela para cá.
+
+ATUALIZAR
+Feche o programa, apague a pasta "app" e copie os arquivos da versão nova por cima. "dados" e "config.json" continuam.
+
+REMOVER
+Apague esta pasta e, se quiser, %LOCALAPPDATA%\TelemetriaF1 (perfil da janela).
+
+COMPONENTES DE TERCEIROS
+Node.js (app\LICENSE-node.txt), Python (app\voz\python\LICENSE.txt), Piper (GPL-3.0) com eSpeak NG (GPL-3.0),
+ONNX Runtime (MIT), NumPy (BSD) e a voz Cadu (CC0). As licenças estão em app\voz\python\Lib\site-packages.

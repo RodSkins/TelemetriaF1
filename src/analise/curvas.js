@@ -35,6 +35,32 @@ export function reamostrar(amostras, comprimento, tempo) {
   return grade;
 }
 
+/** Vezes em que o carro saiu mesmo da pista na volta: 3 rodas fora, ou 2 por meio segundo. Raspar a borda não conta. */
+export const saiuMesmo = (rodas, ms) => (rodas >= 3 && ms >= 150) || (rodas >= 2 && ms >= 500);
+export function saidasDePista(g) {
+  const lista = [];
+  if (!g.fora) return lista;
+  let s = null;
+  for (let i = 0; i < g.n; i++) {
+    if (g.fora[i] < 2) continue;
+    if (s && i - s.fim <= 3) { s.fim = i; s.rodas = Math.max(s.rodas, g.fora[i]); } else lista.push((s = { ini: i, fim: i, rodas: g.fora[i] }));
+  }
+  return lista.map((x) => ({ ...x, ms: Math.round(g.t[Math.min(g.n - 1, x.fim + 1)] - g.t[x.ini]) })).filter((x) => saiuMesmo(x.rodas, x.ms));
+}
+
+/** Como reconhecer cada curva sem saber o número dela. */
+export function descreverCurvas(mapa) {
+  const { curvas, comprimento } = mapa;
+  return curvas.map((c, i) => {
+    const reta = i ? (c.ini - curvas[i - 1].fim) * PASSO : null; // antes da primeira vem a reta dos boxes
+    const parte = (c.apice * PASSO) / comprimento;
+    const onde = !i ? 'a primeira da volta' : i === curvas.length - 1 ? 'a última da volta'
+      : reta >= 300 ? 'no fim de uma reta' : reta <= 60 ? 'colada na curva anterior' : `no ${parte < 1 / 3 ? 'começo' : parte < 2 / 3 ? 'meio' : 'fim'} da volta`;
+    const tipo = c.giro >= 150 ? 'retorno fechado' : c.velApice < 120 ? 'lenta' : c.velApice < 200 ? 'média' : 'rápida';
+    return { n: c.n, onde, tipo, reta, metros: c.ini * PASSO };
+  });
+}
+
 const anguloCurto = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 function curvatura(g) {

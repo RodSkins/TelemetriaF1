@@ -40,9 +40,12 @@ export function constancia(tempos) {
 // Cada ponto de dificuldade muda o ritmo da IA em cerca de 0,1% do tempo de volta. Estimativa, a calibrar com uso real.
 const POR_PONTO = 0.001;
 
-/** Nível de IA que deixa o meio do pelotão no seu ritmo. */
+/** Dificuldade da sessão. Em alguns modos o jogo manda 0: aí vale a que o piloto informou. null = desconhecida. */
+export const dificuldadeDe = (sessao) => sessao.dificuldadeIA || (sessao.dificuldadeInformada ?? null);
+
+/** Nível de IA que deixa o meio do pelotão no seu ritmo. Sem a dificuldade atual, só diz quantos pontos mudar. */
 export function nivelIA(sessao, minhasLimpas, corrida) {
-  if (sessao.online || sessao.contraRelogio || sessao.dificuldadeIA == null || !minhasLimpas.length) return null;
+  if (sessao.online || sessao.contraRelogio || !minhasLimpas.length) return null;
   const metrica = (tempos) => (corrida ? mediana(tempos) : Math.min(...tempos));
   const ias = Object.values(sessao.rivais ?? {}).filter((r) => r.ia)
     .map((r) => r.voltas.filter((v) => v.completa && !v.box && !v.sc && !(corrida && v.n === 1)).map((v) => v.tempo))
@@ -51,9 +54,12 @@ export function nivelIA(sessao, minhasLimpas, corrida) {
   const meu = metrica(minhasLimpas), deles = mediana(ias);
   const pontos = Math.round((deles - meu) / (meu * POR_PONTO));
   const passo = limitar(pontos, -15, 15); // mudança grande de uma vez costuma errar o alvo
-  const atual = sessao.dificuldadeIA;
+  const atual = dificuldadeDe(sessao);
+  const sugerido = atual === null ? null : limitar(atual + passo, 0, 110);
+  // Tempo que o meio do pelotão deve fazer em cada nível, para comparar com o seu.
+  const niveis = atual === null ? [] : [...new Set([atual - 10, atual, sugerido, atual + 10].filter((n) => n >= 0 && n <= 110))].sort((a, b) => a - b);
   return {
-    atual, sugerido: limitar(atual + passo, 0, 110), diferenca: Math.round(deles - meu), pontos, carros: ias.length,
+    atual, sugerido, passo, meu: Math.round(meu), meio: Math.round(deles), previsao: niveis.map((n) => ({ nivel: n, tempo: Math.round(deles * (1 - (n - atual) * POR_PONTO)) })), diferenca: Math.round(deles - meu), pontos, carros: ias.length,
     medida: corrida ? 'ritmo de corrida (mediana das voltas limpas)' : 'melhor volta',
   };
 }

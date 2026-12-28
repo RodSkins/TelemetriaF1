@@ -1,5 +1,6 @@
 // Compara voltas trecho a trecho e explica, em português, onde e por que se perde tempo.
-import { PASSO } from './curvas.js';
+import { PASSO, descreverCurvas, saidasDePista } from './curvas.js';
+import { explicar } from './leigo.js';
 import { desvio, mediana, seg } from './util.js';
 
 const m = (indices) => Math.round(indices * PASSO);
@@ -45,7 +46,7 @@ export function medirCurva(g, c, inicioBusca = c.segIni) {
   for (let i = c.fim; i <= saida; i++) vSaida = Math.max(vSaida, v[i]);
   return {
     freada, pressao, soltou, min, vMin: v[min], marcha: g.marcha[min], pleno, inercia: m(inercia), acelMin,
-    vSaida, fora, trava, patina, equilibrio, semPedais: g.semPedais === true,
+    vSaida, fora, trava, patina, equilibrio, semPedais: g.semPedais === true, cambioAutomatico: g.cambioAutomatico === true,
   };
 }
 
@@ -57,10 +58,6 @@ export function diagnosticar(u, r) {
   const dMin = u.vMin - r.vMin;
   const dSaida = u.vSaida - r.vSaida;
 
-  if (u.fora >= 3) {
-    add(100, 'fora', 'Saiu da pista', `${u.fora} rodas fora do asfalto neste trecho.`,
-      'Entre um pouco mais devagar e deixe margem na zebra de saída até acertar a linha.');
-  }
   if (u.freada !== null && r.freada === null) {
     add(80, 'freio-desnecessario', 'Freou onde não precisa', `A referência passa sem usar o freio (mínima de ${kmh(r.vMin)} km/h).`,
       r.acelMin > 0.9 ? 'Tente de pé embaixo, uma volta de cada vez.' : 'Troque a freada por um alívio rápido do acelerador.');
@@ -114,7 +111,7 @@ export function diagnosticar(u, r) {
     add(30 + (u.inercia - r.inercia) / 2, 'inercia', `${u.inercia - r.inercia} m rolando sem pedal`,
       'Trecho sem freio e sem acelerador além do que a referência usa.', 'Emende freio e acelerador: ou está freando, ou está acelerando.');
   }
-  if (u.marcha - r.marcha >= 1 && dSaida < -2) {
+  if (!u.cambioAutomatico && u.marcha - r.marcha >= 1 && dSaida < -2) {
     add(25, 'marcha', `Marcha alta (${u.marcha}ª)`, `A referência usa a ${r.marcha}ª.`, `Reduza até a ${r.marcha}ª antes do ápice.`);
   }
   if (!causas.length && dSaida <= -4) {
@@ -130,13 +127,15 @@ export function diagnosticar(u, r) {
  */
 function diagnosticarPorVelocidade(u, r, fases) {
   const causas = [];
-  if (u.fora >= 3) causas.push({ peso: 100, codigo: 'fora', titulo: 'Saiu da pista', detalhe: `${u.fora} rodas fora do asfalto neste trecho.`, acao: 'Entre um pouco mais devagar e deixe margem na zebra de saída até acertar a linha.' });
   if (u.trava > LIMITE_TRAVA) causas.push({ peso: 58, codigo: 'travou', titulo: 'Travou a roda dianteira', detalhe: 'O pneu dianteiro escorregou na freada.', acao: 'Alivie o pedal conforme a velocidade cai. Se repetir, passe o balanço de freio 1% para trás.' });
   if (u.patina > LIMITE_PATINA) causas.push({ peso: 56, codigo: 'patinou', titulo: 'Patinou na saída', detalhe: 'As rodas traseiras giraram em falso ao acelerar.', acao: 'Acelere em rampa e use uma marcha acima na saída.' });
   const dMin = Math.round(r.vMin - u.vMin);
   if (dMin >= 12 && fases.meio >= RELEVANTE) causas.push({ peso: 50, codigo: 'lento-apice', titulo: 'Mais lento no meio da curva', detalhe: `Mínima de ${Math.round(u.vMin)} km/h contra cerca de ${Math.round(r.vMin)} km/h do adversário.`, acao: 'Solte o freio antes e leve mais velocidade até o ápice.' });
   return causas.sort((a, b) => b.peso - a.peso);
 }
+
+/** Erros que costumam jogar o carro para fora. */
+const MOTIVOS_DE_SAIDA = ['freou-tarde', 'entrou-rapido', 'travou', 'patinou'];
 
 /** Em que parte da curva o tempo foi embora (ms): até a entrada, no meio e na saída/reta seguinte. */
 function perdaPorFase(g, r, c) {
@@ -156,6 +155,7 @@ const tempoTrecho = (g, c) => g.t[c.segFim] - g.t[c.segIni];
  * curva (volta ideal); por padrão é sempre a mesma volta.
  */
 export function compararVoltas(g, ref, mapa, refDe = () => ref) {
+  const saidas = saidasDePista(g), sobre = descreverCurvas(mapa);
   const trechos = mapa.curvas.map((c) => {
     const r = refDe(c);
     const busca = Math.max(0, c.segIni - 20, mapa.curvas[c.n - 2]?.fim ?? 0);
@@ -164,15 +164,27 @@ export function compararVoltas(g, ref, mapa, refDe = () => ref) {
     const perda = Math.round(tempoTrecho(g, c) - tempoTrecho(r, c));
     const fases = perdaPorFase(g, r, c);
     const causas = perda < RELEVANTE ? [] : mr.semPedais ? diagnosticarPorVelocidade(mu, mr, fases) : diagnosticar(mu, mr);
+    // Sair da pista explica a perda melhor que qualquer outra medida: vem sempre primeiro.
+    const saida = saidas.find((s) => s.ini <= c.segFim && s.fim >= c.segIni);
+    const veioDeFora = saida ? saida.ini < c.segIni : saidas.some((s) => s.fim < c.segIni && s.ini >= (mapa.curvas[c.n - 2]?.segIni ?? 0)) && g.v[c.segIni] < r.v[c.segIni] - 15;
+    if (perda >= RELEVANTE && veioDeFora) {
+      causas.unshift({ peso: 1000, codigo: 'recuperando', titulo: 'Voltando da saída de pista', detalhe: 'O tempo perdido aqui vem da saída de pista na curva anterior.', acao: 'Não mude nada nesta curva: resolva a anterior.' });
+    } else if (perda >= RELEVANTE && saida) {
+      const motivo = causas.find((x) => MOTIVOS_DE_SAIDA.includes(x.codigo));
+      causas.unshift({
+        peso: 1000, codigo: 'fora', titulo: 'Saiu da pista', motivo: motivo?.titulo ?? null,
+        detalhe: `${saida.rodas} rodas fora do asfalto por ${seg(saida.ms, 1)} s.${motivo ? ` Motivo provável: ${motivo.titulo.toLowerCase()}.` : ''}`,
+        acao: motivo?.acao ?? 'Entre um pouco mais devagar e deixe margem na zebra de saída até acertar a linha.',
+      });
+    }
     if (perda >= RELEVANTE && !causas.length) {
       const [fase, ms] = Object.entries(fases).sort((a, b) => b[1] - a[1])[0];
       const [titulo, acao] = SEM_CAUSA[fase];
       causas.push({ peso: 10, codigo: `fase-${fase}`, titulo, detalhe: `${seg(ms)} s dos ${seg(perda)} s perdidos ficam nesta fase da curva.`, acao });
     }
-    return {
-      n: c.n, nome: c.nome, lado: c.lado, perda, fases, causas,
-      voce: resumir(mu), referencia: resumir(mr),
-    };
+    const t = { n: c.n, nome: c.nome, lado: c.lado, onde: sobre[c.n - 1]?.onde, perda, fases, causas, saiu: Boolean(saida) || veioDeFora, voce: resumir(mu), referencia: resumir(mr) };
+    for (const x of causas) x.simples = explicar(x, t, c);
+    return t;
   });
   const reta = Math.round((g.t[mapa.reta.fim] - g.t[0]) - (ref.t[mapa.reta.fim] - ref.t[0]));
   return { trechos, reta };
@@ -200,7 +212,10 @@ export function voltaIdeal(grades, mapa) {
 /** Ranking de curvas a melhorar, juntando várias voltas para separar vício de erro isolado. */
 export function prioridades(comparacoes, mapa) {
   return mapa.curvas.map((c, i) => {
-    const trechos = comparacoes.map((x) => x.trechos[i]);
+    const todos = comparacoes.map((x) => x.trechos[i]);
+    const limpos = todos.filter((t) => !t.saiu);
+    // Uma saída isolada é acidente, não vício: só entra na conta quando se repete.
+    const trechos = limpos.length && todos.length - limpos.length < 2 ? limpos : todos;
     const perdas = trechos.map((t) => t.perda);
     const contagem = new Map();
     for (const t of trechos) t.causas.slice(0, 2).forEach((causa, ordem) => {
@@ -221,12 +236,19 @@ export function prioridades(comparacoes, mapa) {
   }).sort((a, b) => b.perda - a.perda);
 }
 
-/** Frases curtas para o rádio: no máximo três, só o que vale a pena. */
-export function resumoRadio(volta, comparacao, referencia) {
+/** Frases curtas para o rádio: no máximo três, só o que vale a pena. `simples` = para quem não conhece os termos nem os números das curvas. */
+export function resumoRadio(volta, comparacao, referencia, simples = false) {
   const frases = [];
   const dif = volta.tempo - referencia.tempo;
   frases.push(dif <= 0 ? 'Volta mais rápida que a referência. Muito bom.' : `Volta ${seg(dif, 1)} segundos acima da referência.`);
   const piores = comparacao.trechos.filter((t) => t.perda >= 60 && t.causas.length).sort((a, b) => b.perda - a.perda).slice(0, 2);
-  for (const t of piores) frases.push(`${t.nome}: perdeu ${seg(t.perda, 1)} segundos. ${t.causas[0].titulo}. ${t.causas[0].acao.split(/[.:]/)[0]}.`);
+  const saiu = (t) => t.causas[0].codigo === 'fora';
+  piores.sort((a, b) => saiu(b) - saiu(a));
+  for (const t of piores) {
+    const c = t.causas[0], qual = simples ? `${t.nome}, à ${t.lado}, ${t.onde}` : t.nome;
+    const fazer = simples ? c.simples.curto : c.acao.split(/[.:]/)[0];
+    frases.push(saiu(t) ? `Você saiu da pista. ${qual}: perdeu ${seg(t.perda, 1)} segundos.${c.motivo ? ` Motivo provável: ${c.motivo.toLowerCase()}.` : ''} ${fazer}.`
+      : `${qual}: perdeu ${seg(t.perda, 1)} segundos. ${c.titulo}. ${fazer}.`);
+  }
   return frases;
 }
