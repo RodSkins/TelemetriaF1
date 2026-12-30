@@ -1,7 +1,7 @@
 // Junta gravação e análises: é o que o servidor e o modo ao vivo consultam.
 import { PASSO, descreverCurvas, detectarCurvas, reamostrar, saidasDePista } from './analise/curvas.js';
 import { compararVoltas, habitos, medirCurva, naAmarela, prioridades, resumoRadio, tempoTrecho, voltaIdeal } from './analise/voltas.js';
-import { CAMPOS, acertoBase, acertoParaAuxilios, chaveAcerto, compararAcertos, sugerirAcerto, testeAB } from './analise/acerto.js';
+import { CAMPOS, acertoBase, acertoParaAuxilios, chaveAcerto, escapadas, soltaMais, compararAcertos, sugerirAcerto, testeAB } from './analise/acerto.js';
 import { ajustarAosRivais, alertasClima, calcularCombustivel, custoTrafego, desgastePorVolta, fraseRetorno, janelaDeParada, opcoesDeParada, planoClima, preverRetorno, undercut, medirDegradacao, medirDesgaste, medirPerdaBox, planejar, planejarComMudanca, posicaoAposParada, regraDoisCompostos } from './analise/estrategia.js';
 import { aprender, ritmoDosPneus } from './analise/aprendizado.js';
 import { comConfianca, corrigir, provas } from './analise/confianca.js';
@@ -407,9 +407,9 @@ export class Servico {
     const chave = chaveAcerto(ultimo);
     const auxilios = auxiliosDa(s, s.voltas.at(-1)) ?? {}, aux = chaveAuxilios(auxilios), grupo = grupoDaSessao(s);
     const comEsse = completas.filter((v) => chaveAcerto(v.acerto) === chave && chaveAuxilios(auxiliosDa(s, v)) === aux).slice(-MAX_VOLTAS_ANALISE);
-    const medidas = !mapa ? [] : comEsse.map((v) => this.grade(s, v.numero)).filter((g) => g?.desF)
-      .map((g) => mapa.curvas.map((c) => ({ curva: c.n, medida: medirCurva(g, c) })));
-    const diag = sugerirAcerto({ auxilios, voltas: comEsse, medidas, acerto: ultimo, radarRivais: Object.values(s.rivais).map((r) => r.radar) });
+    const grades = !mapa ? [] : comEsse.map((v) => this.grade(s, v.numero)).filter((g) => g?.desF);
+    const medidas = grades.map((g) => mapa.curvas.map((c) => ({ curva: c.n, medida: medirCurva(g, c) })));
+    const diag = sugerirAcerto({ soltas: grades.map((g) => escapadas(g, mapa)), soltasAntes: mapa ? this.#escapadasAntes(s, mapa, chave, comEsse.at(-1)) : [], auxilios, voltas: comEsse, medidas, acerto: ultimo, radarRivais: Object.values(s.rivais).map((r) => r.radar) });
     // Combustível, pneu e auxílios mudam o tempo mais que o acerto: só entram voltas do mesmo tipo de sessão e com os mesmos auxílios.
     const todas = this.arm.listarSessoes().filter((x) => x.pista === s.pista && x.formula === s.formula).sort((x, y) => x.inicio - y.inicio)
       .flatMap((x) => x.voltas.filter((v) => this.limpa(v)).map((v) => ({ ...v, serve: grupoDaSessao(x) === grupo && chaveAuxilios(auxiliosDa(x, v)) === aux, nomeSessao: `${SESSOES[x.tipo] ?? 'Sessão'} de ${new Date(x.inicio).toLocaleDateString('pt-BR')}` })));
@@ -417,10 +417,30 @@ export class Servico {
     const molhado = s.voltas.length ? ehPneuDeChuva(s.voltas.at(-1).composto) : s.clima >= 3;
     const partida = acertoParaAuxilios(acertoBase(s.pista, molhado), auxilios);
     return {
-      sessao: resumoSessao(s), campos: CAMPOS, atual: ultimo, base: partida.valores, auxilios: partida.itens, molhado, carro2026: s.formula === 13,
+      sessao: resumoSessao(s), campos: CAMPOS, atual: ultimo, base: partida.valores, baseSolta: soltaMais(partida.valores, ultimo), auxilios: partida.itens, molhado, carro2026: s.formula === 13,
       voltasAvaliadas: comEsse.length, dados: voltasBastam(comEsse.length, [80], true), // o comportamento do carro varia menos que o tempo: 8 voltas bastam
       parcFerme: Boolean(s.parcFerme) && ehCorrida(s.tipo), ...diag, comparadoCom, comparacao: compararAcertos(historico), testeAB: testeAB(historico),
     };
+  }
+
+  /** Escapadas de traseira com os outros acertos usados nesta pista, no mesmo tipo de sessão. Vale mesmo com outros auxílios: o que importa é como o carro andava. */
+  #escapadasAntes(s, mapa, chave, volta) {
+    if (!volta) return [];
+    const molhado = ehPneuDeChuva(volta.composto);
+    return this.arm.listarSessoes().filter((x) => x.pista === s.pista && x.formula === s.formula && grupoDaSessao(x) === grupoDaSessao(s)).sort((a, b) => b.inicio - a.inicio)
+      .flatMap((x) => this.voltasLimpas(x, molhado).filter((v) => v.acerto && chaveAcerto(v.acerto) !== chave).map((v) => [x, v])).slice(0, MAX_VOLTAS_ANALISE)
+      .map(([x, v]) => this.grade(x, v.numero)).filter((g) => g?.escF).map((g) => escapadas(g, mapa));
+  }
+
+  /** Uma vez por sessão: a traseira está escapando por causa do acerto, o que fazer agora e o que mudar depois. */
+  recadoAcerto(s, volta) {
+    if (this.acertoDito === s.id || !this.limpa(volta)) return null;
+    const { traseira: t, sugestoes } = this.acerto(s.id);
+    if (!t || t.confianca === 'baixa') return null;
+    this.acertoDito = s.id;
+    const nomes = t.curvas.map((n) => this.mapa(s).curvas.find((c) => c.n === n)?.nome).filter(Boolean), m = sugestoes[0];
+    const faca = t.naSaida ? 'Por enquanto, acelere mais aos poucos na saída.' : 'Por enquanto, solte o freio mais devagar na entrada.';
+    return { nivel: 'info', tema: 'curvas', texto: `A traseira está escapando na ${t.naSaida ? 'saída' : 'entrada'} de curva${nomes.length ? `, mais na ${nomes.join(' e na ')}` : ''}. ${faca}${m ? ` Depois, mude o acerto: ${m.rotulo.toLowerCase()} de ${m.de} para ${m.para}.` : ''}` };
   }
 
   /** Voltas de outros pilotos vistas nesta pista, com o mesmo tipo de carro. */

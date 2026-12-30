@@ -62,7 +62,7 @@ gravador.on('volta', ({ sessao, volta }) => {
       web.enviar('volta', { sessaoId: sessao.id, volta: volta.numero, debrief });
       const pneu = servico.recadoPneu(sessao, volta);
       const treino = servico.recadoTreino(sessao, volta);
-      const recados = [pneu, treino].filter(Boolean);
+      const recados = [pneu, treino, servico.recadoAcerto(sessao, volta)].filter(Boolean);
       if (recados.length) web.enviar('radio', { mensagens: recados });
     } catch (e) { console.error('Falha ao analisar a volta:', e); }
   });

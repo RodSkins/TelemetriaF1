@@ -1,6 +1,6 @@
 {
   "name": "telemetria-f1",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Engenheiro de corrida para o F1 25: telemetria UDP, análise de voltas, acerto e estratégia",
   "type": "module",
   "private": true,

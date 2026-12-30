@@ -1,5 +1,5 @@
 // Sugestões de acerto a partir do comportamento medido do carro.
-import { SIGNIFICATIVO, acimaDeUm, acimaDoLimite, confiancaDoP, diferentes, holm, textoP } from './estatistica.js';
+import { SIGNIFICATIVO, acimaDeUm, acimaDoLimite, confiancaDoP, diferentes, holm, textoP, maiorQue } from './estatistica.js';
 import { ACERTOS_BASE, CAMPOS_BASE } from './acertosBase.js';
 import { LIMITE_PATINA, LIMITE_TRAVA } from './voltas.js';
 import { ehPneuDeChuva, nomeComposto } from '../constantes.js';
@@ -24,6 +24,32 @@ export const CAMPOS = {
 export const SAI_DE_FRENTE = 0.02;
 export const SAI_DE_TRASEIRA = -0.012;
 const JANELA_PNEU = [85, 105]; // °C no miolo, slicks
+
+// Traseira escorregando 3° a mais que a dianteira. Nas corridas reais, um acerto estável dá menos de 1 por volta e um solto passa de 2.
+const ESCAPADA = 0.05;
+const ESCAPADAS_DEMAIS = 1.5; // por volta
+
+/** Momentos da volta em que a traseira escapou. A média da curva esconde isso: a escapada dura poucos metros. */
+export function escapadas(g, mapa) {
+  const lista = [];
+  if (!g?.escF || !g.gLat) return lista;
+  let aberta = null, fim = -9;
+  for (let i = 0; i < g.n; i++) {
+    const x = Math.abs(g.gLat[i]) > 1 && g.v[i] > 60 && !(g.fora?.[i] >= 2) ? g.escT[i] - g.escF[i] : 0;
+    if (x > ESCAPADA) {
+      if (!aberta || i - fim > 6) {
+        aberta = { curva: mapa.curvas.find((c) => i >= c.segIni && i <= c.segFim)?.n ?? null, saida: g.acel[i] > 0.3, pico: x };
+        lista.push(aberta);
+      }
+      aberta.pico = Math.max(aberta.pico, x);
+      fim = i;
+    }
+  }
+  return lista;
+}
+
+/** O ponto de partida deixa a traseira bem mais solta que o acerto de hoje? */
+export const soltaMais = (base, atual) => Boolean(base && atual) && (atual.asaTraseira - base.asaTraseira >= 3 || base.barraTraseira - atual.barraTraseira >= 5);
 
 export function acertoBase(pista, molhado) {
   const valores = ACERTOS_BASE[pista]?.[molhado ? 1 : 0];
@@ -58,9 +84,11 @@ const pct = (x) => Math.round(x * 100);
 /**
  * @param voltas voltas com o acerto em avaliação
  * @param medidas por volta, lista de { curva, medida } (medirCurva)
+ * @param soltas por volta, o resultado de escapadas()
+ * @param soltasAntes o mesmo, com os outros acertos usados nesta pista
  */
-export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [], auxilios = {} }) {
-  if (!voltas.length) return { sugestoes: [], sintomas: [] };
+export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [], auxilios = {}, soltas = [], soltasAntes = [] }) {
+  if (!voltas.length) return { sugestoes: [], sintomas: [], traseira: null };
   const sintomas = [];
   const propostas = [];
   const testes = [];
@@ -92,6 +120,25 @@ export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [], auxil
       sintomas.push({ texto: txt, valor: `${(-eq * 57.3).toFixed(1)}° a mais de deriva na traseira`, nivel: eq < 2 * SAI_DE_TRASEIRA ? 'alto' : 'medio', teste: t });
       if (nome === 'lentas') { propor('barraTraseira', -2, txt, 60, t); propor('difSoltando', 5, txt, 50, t); }
       else { propor('asaTraseira', nome === 'rápidas' ? 3 : 2, txt, 70, t); propor('barraTraseira', -1, txt, 40, t); }
+    }
+  }
+
+  // Traseira escapando: demais em si, ou bem mais que com os outros acertos que você usou aqui.
+  let traseira = null;
+  if (soltas.length) {
+    const n = soltas.map((l) => l.length), antes = soltasAntes.map((l) => l.length), agora = media(n), comparar = antes.length >= 3 && n.length >= 3;
+    const ps = [acimaDoLimite(n, ESCAPADAS_DEMAIS, 0.5), comparar ? maiorQue(n, antes, 0.5) : null].filter((p) => p !== null);
+    const t = { bruto: ps.length ? Math.min(1, Math.min(...ps) * ps.length) : null };
+    testes.push(t);
+    const mais = comparar && agora - media(antes) >= 1;
+    if (agora > ESCAPADAS_DEMAIS || (mais && agora >= 1)) {
+      const todas = soltas.flat(), saindo = todas.filter((x) => x.saida).length, naSaida = saindo >= todas.length / 2;
+      const curvas = [...Map.groupBy(todas.filter((x) => x.curva), (x) => x.curva)].sort((a, b) => b[1].length - a[1].length).slice(0, 2).map(([c]) => c);
+      const f = (x) => x.toFixed(1).replace('.', ','), txt = `Traseira escapando na ${naSaida ? 'saída' : 'entrada'} de curva`;
+      traseira = { naSaida, curvas, teste: t };
+      sintomas.push({ texto: txt, valor: `${f(agora)} ${agora < 2 ? 'vez' : 'vezes'} por volta${antes.length >= 3 ? `, contra ${f(media(antes))} com os outros acertos que você usou aqui` : ''}`, nivel: agora > 2 * ESCAPADAS_DEMAIS ? 'alto' : 'medio', teste: t });
+      if (naSaida) { propor('difAcelerando', -10, txt, 80, t); propor('barraTraseira', -3, txt, 75, t); propor('asaTraseira', 2, txt, 60, t); }
+      else { propor('difSoltando', 5, txt, 80, t); propor('balancoFreio', 1, txt, 70, t); propor('asaTraseira', 2, txt, 60, t); }
     }
   }
 
@@ -164,8 +211,12 @@ export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [], auxil
   if (auxilios.tracao === 2 && acerto?.difAcelerando < 70) propor('difAcelerando', 10, 'Com o controle de tração total, o diferencial mais fechado empurra melhor na saída', 30);
 
   holm(testes.map((t) => t.bruto)).forEach((p, i) => { testes[i].p = p; });
-  return { sintomas: sintomas.map(({ teste, ...x }) => ({ ...x, p: teste.p, confianca: confiancaDoP(teste.p) })), sugestoes: acerto ? consolidar(propostas, acerto) : [] };
+  const uteis = traseira ? propostas.filter((p) => !(SOLTA_TRASEIRA[p.campo] * p.delta > 0)) : propostas;
+  return { sintomas: sintomas.map(({ teste, ...x }) => ({ ...x, p: teste.p, confianca: confiancaDoP(teste.p) })), sugestoes: acerto ? consolidar(uteis, acerto) : [], traseira: traseira && { naSaida: traseira.naSaida, curvas: traseira.curvas, confianca: confiancaDoP(traseira.teste.p) } };
 }
+
+// Para que lado cada item deixa a traseira mais solta. Com ela já escapando, nada disso é sugerido.
+const SOLTA_TRASEIRA = { difAcelerando: 1, asaTraseira: -1, asaDianteira: 1, barraTraseira: 1, barraDianteira: -1 };
 
 /** Junta propostas do mesmo item; quando se contradizem, fica só o saldo. */
 function consolidar(propostas, acerto) {
