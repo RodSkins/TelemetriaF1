@@ -1,5 +1,6 @@
 // O que deu errado na corrida: volta a volta, em tempo perdido.
 import { nomeComposto, RODAS } from '../constantes.js';
+import { carroInteiro, danoQuePesa } from './danos.js';
 import { media, mediana, seg } from './util.js';
 import { LIMITE_PATINA } from './voltas.js';
 import { PASSO } from './curvas.js';
@@ -8,7 +9,7 @@ const ESPERADO_JANELA = 3; // voltas para cada lado
 
 /** Ritmo esperado em cada volta: mediana das voltas limpas vizinhas com o mesmo pneu. */
 function ritmoEsperado(voltas, i) {
-  const limpa = (v) => v && !v.box && !v.sc && !v.largada && v.completa;
+  const limpa = (v) => v && !v.box && !v.sc && !v.largada && v.completa && !danoQuePesa(v.danos);
   const v = voltas[i];
   const viz = [];
   for (let j = i - ESPERADO_JANELA; j <= i + ESPERADO_JANELA; j++) {
@@ -44,6 +45,12 @@ export function analisarCorrida(sessao, comparacoes, mapa, perdaBox) {
       if (saiu.length) erros.push({ volta: v.numero, tipo: 'fora', perda: Math.max(0, Math.round(perda)), texto: motivos.join('. ') });
       return;
     }
+    const dano = danoQuePesa(v.danos);
+    if (dano) {
+      motivos.push(`Carro danificado: ${dano.nome} com ${dano.pct}%`);
+      erros.push({ volta: v.numero, tipo: 'dano', perda: Math.round(perda), texto: motivos.join('. ') });
+      return;
+    }
     if (!motivos.length) {
       const pior = comp && [...comp.trechos].sort((a, b) => b.perda - a.perda)[0];
       if (pior && pior.perda > perda * 0.3) motivos.push(`Maior perda na ${pior.nome}${pior.causas[0] ? `: ${pior.causas[0].titulo.toLowerCase()}` : ''}`);
@@ -60,7 +67,7 @@ export function analisarCorrida(sessao, comparacoes, mapa, perdaBox) {
   }
 
   // Paradas mais lentas que o normal da corrida
-  const limpas = voltas.filter((v) => !v.box && !v.sc && !v.largada && v.completa);
+  const limpas = carroInteiro(voltas.filter((v) => !v.box && !v.sc && !v.largada && v.completa));
   const ritmo = mediana(limpas.map((v) => v.tempo));
   const paradas = [];
   voltas.forEach((v, i) => {
@@ -74,10 +81,10 @@ export function analisarCorrida(sessao, comparacoes, mapa, perdaBox) {
   });
   erros.sort((a, b) => b.perda - a.perda);
 
-  return { erros, paradas, observacoes: observacoes(sessao, limpas), perdaTotal: erros.reduce((s, e) => s + e.perda, 0), ritmo, perdaBox };
+  return { erros, paradas, observacoes: observacoes(sessao, limpas, erros), perdaTotal: erros.reduce((s, e) => s + e.perda, 0), ritmo, perdaBox };
 }
 
-function observacoes(sessao, limpas) {
+function observacoes(sessao, limpas, erros) {
   const { voltas } = sessao;
   const obs = [];
   const add = (nivel, titulo, texto) => obs.push({ nivel, titulo, texto });
@@ -116,8 +123,12 @@ function observacoes(sessao, limpas) {
     const roda = gasto.v.desgasteFim.indexOf(gasto.max);
     add('ruim', 'Pneus', `O ${RODAS[roda]} chegou a ${Math.round(gasto.max)}% de desgaste na volta ${gasto.v.numero}. Acima de 70% o ritmo cai e há risco de furo.`);
   }
-  const dano = Math.max(0, ...voltas.map((v) => v.danos?.asaD ?? 0));
-  if (dano >= 15) add('ruim', 'Dano', `A asa dianteira chegou a ${dano}% de dano, o que tira aderência nas curvas.`);
+  const quebradas = voltas.filter((v) => danoQuePesa(v.danos));
+  if (quebradas.length) {
+    const pior = quebradas.map((v) => danoQuePesa(v.danos)).reduce((a, b) => (b.pct > a.pct ? b : a)), n = quebradas.length;
+    const custo = erros.filter((e) => e.tipo === 'dano').reduce((t, e) => t + e.perda, 0);
+    add('ruim', 'Dano', `${pior.nome[0].toUpperCase()}${pior.nome.slice(1)} com ${pior.pct}% de dano, ${n === 1 ? `na volta ${quebradas[0].numero}` : `em ${n} voltas, desde a ${quebradas[0].numero}`}.${custo ? ` Essas voltas custaram ${seg(custo, 1)} s a mais que o seu normal.` : ''} Elas não contam como erro de pilotagem.`);
+  }
   return obs;
 }
 

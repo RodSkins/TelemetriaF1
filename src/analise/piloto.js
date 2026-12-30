@@ -1,4 +1,5 @@
 // O piloto, não o carro: preparo da volta rápida, nível da IA e assistências.
+import { confiancaDoP, diferentes } from './estatistica.js';
 import { limitar, mediana } from './util.js';
 
 const JANELA_PNEU = [85, 105]; // °C no miolo, slicks
@@ -53,18 +54,20 @@ export function nivelIA(sessao, minhasLimpas, corrida) {
   if (ias.length < 5 || (corrida && minhasLimpas.length < 3)) return null;
   const meu = metrica(minhasLimpas), deles = mediana(ias);
   const pontos = Math.round((deles - meu) / (meu * POR_PONTO));
+  // Em treino e classificação só há uma melhor volta de cada lado: não dá para testar.
+  const p = corrida ? diferentes(minhasLimpas, ias, 50) : null;
   const passo = limitar(pontos, -15, 15); // mudança grande de uma vez costuma errar o alvo
   const atual = dificuldadeDe(sessao);
   const sugerido = atual === null ? null : limitar(atual + passo, 0, 110);
   // Tempo que o meio do pelotão deve fazer em cada nível, para comparar com o seu.
   const niveis = atual === null ? [] : [...new Set([atual - 10, atual, sugerido, atual + 10].filter((n) => n >= 0 && n <= 110))].sort((a, b) => a - b);
   return {
-    atual, sugerido, passo, meu: Math.round(meu), meio: Math.round(deles), previsao: niveis.map((n) => ({ nivel: n, tempo: Math.round(deles * (1 - (n - atual) * POR_PONTO)) })), diferenca: Math.round(deles - meu), pontos, carros: ias.length, confianca: minhasLimpas.length >= (corrida ? 8 : 5) && ias.length >= 10 ? 'alta' : minhasLimpas.length >= (corrida ? 5 : 3) ? 'media' : 'baixa',
+    atual, sugerido, passo, meu: Math.round(meu), meio: Math.round(deles), previsao: niveis.map((n) => ({ nivel: n, tempo: Math.round(deles * (1 - (n - atual) * POR_PONTO)) })), diferenca: Math.round(deles - meu), pontos, carros: ias.length, p, confianca: confiancaDoP(p),
     medida: corrida ? 'ritmo de corrida (mediana das voltas limpas)' : 'melhor volta',
   };
 }
 
-const NIVEIS = {
+export const NIVEIS = {
   direcao: ['Assistência de direção', ['desligada', 'ligada']],
   freio: ['Assistência de frenagem', ['desligada', 'baixa', 'média', 'alta']],
   linha: ['Linha de corrida', ['desligada', 'só nas curvas', 'completa']],

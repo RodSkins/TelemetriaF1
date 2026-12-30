@@ -66,7 +66,7 @@ export class Armazenamento {
   }
 
   lerVolta(id, nome) {
-    if (!/^(\d+|rival|frente|tras|largada|carro\d{1,2})$/.test(String(nome))) throw new Error('Volta inválida');
+    if (!/^(\d+|rival|recorde|frente|tras|largada|carro\d{1,2})$/.test(String(nome))) throw new Error('Volta inválida');
     try {
       return JSON.parse(gunzipSync(fs.readFileSync(path.join(this.#pasta(id), `volta-${nome}.json.gz`))));
     } catch (e) {
@@ -81,6 +81,20 @@ export class Armazenamento {
 
   lerPreferencias() { return lerJson(path.join(this.raiz, 'preferencias.json')) ?? {}; }
   salvarPreferencias(p) { gravar(path.join(this.raiz, 'preferencias.json'), JSON.stringify(p, null, 1)); }
+
+  lerTreinos() { return lerJson(path.join(this.raiz, 'treinos.json')) ?? []; }
+  salvarTreinos(lista) { gravar(path.join(this.raiz, 'treinos.json'), JSON.stringify(lista, null, 1)); }
+
+  /** Voltas dos rivais e amigos vistas na tomada de tempo: { amigos: [nome], voltas: [{ id, pista, formula, nome, tempo, ... }] }. */
+  lerFantasmas() { return (this.fantasmas ??= lerJson(path.join(this.raiz, 'fantasmas.json')) ?? { amigos: [], voltas: [] }); }
+  salvarFantasmas(f) { this.fantasmas = f; gravar(path.join(this.raiz, 'fantasmas.json'), JSON.stringify(f, null, 1)); }
+  #arquivoFantasma(id) { return path.join(this.raiz, 'fantasmas', `${Number(id)}.json.gz`); }
+  salvarVoltaFantasma(id, amostras) {
+    fs.mkdirSync(path.join(this.raiz, 'fantasmas'), { recursive: true });
+    gravar(this.#arquivoFantasma(id), gzipSync(JSON.stringify(amostras), { level: 4 }));
+  }
+  lerVoltaFantasma(id) { try { return JSON.parse(gunzipSync(fs.readFileSync(this.#arquivoFantasma(id)))); } catch { return null; } }
+  apagarVoltaFantasma(id) { fs.rmSync(this.#arquivoFantasma(id), { force: true }); }
 
   lerPista(chave) { return lerJson(path.join(this.pistas, `${Number(chave)}.json`)); }
   salvarPista(chave, mapa) { gravar(path.join(this.pistas, `${Number(chave)}.json`), JSON.stringify(mapa, null, 1)); }

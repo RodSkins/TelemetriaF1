@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aprender, combinar, ritmoDosPneus } from '../src/analise/aprendizado.js';
-import { comConfianca, provas } from '../src/analise/confianca.js';
+import { comConfianca, corrigir, provas } from '../src/analise/confianca.js';
 import { planejar } from '../src/analise/estrategia.js';
 
 const zigue = [40, -60, 10, 90, -30, 55, -80, 20, -10, 65]; // ruído fixo, para o teste dar sempre o mesmo resultado
@@ -58,19 +58,16 @@ const comp = (perdas) => ({ trechos: perdas.map((propria, i) => ({ n: i + 1, pro
 test('provas: o que a volta inteira perde por igual não acusa curva nenhuma', () => {
   const voltas = zigue.map((z) => comp([300 + z / 5, 300 - z / 5, 300, 300 + z / 9, 550 + z / 5]));
   const p = provas(voltas, [5000, 5000, 5000, 5000, 5000]);
+  corrigir(p);
   assert.deepEqual([1, 2, 3, 4, 5].map((n) => p.get(n).forca), [0, 0, 0, 0, 2]);
   assert.ok(Math.abs(p.get(5).perda - 250) < 20);
 });
 
-test('variação normal contra a volta ideal é confiança baixa; perda provada contra o recorde é alta', () => {
-  const p = (n, perda, ruido) => ({ n, perda, ruido, voltas: 10 });
-  const lista = [p(1, 110, 90), p(2, 70, 60)];
-  const recorde = { nome: 'seu recorde', provas: new Map([[2, { perda: 170, forca: 2 }]]) };
-  const r = comConfianca(lista, { tipo: 'ideal', recorde, rival: null });
-  assert.deepEqual(r.map((x) => [x.n, x.confianca]), [[2, 'alta'], [1, 'baixa']]);
-  assert.match(r[0].porque, /0,17 s mais lento/);
-  // Só o adversário não dá certeza, e com duas voltas nada dá.
-  const rival = { nome: 'X', provas: new Map([[1, { perda: 300, forca: 2 }]]) };
-  assert.equal(comConfianca([p(1, 110, 90)], { tipo: 'ideal', recorde: null, rival })[0].confianca, 'media');
-  assert.equal(comConfianca([{ ...p(1, 300, 0), voltas: 2 }], { tipo: 'ideal', recorde: null, rival })[0].confianca, 'baixa');
+test('sem teste não há confiança, e um adversário sozinho não dá certeza', () => {
+  const p = (n, perda) => ({ n, perda, voltas: 10 });
+  const rival = { nome: 'X', provas: new Map([[1, { perda: 300, p: 0.001, forca: 2 }]]) };
+  assert.equal(comConfianca([p(1, 110)], { recorde: null, rival })[0].confianca, 'media');
+  assert.equal(comConfianca([p(1, 110)], { recorde: null, rival: { ...rival, grupo: true } })[0].confianca, 'alta');
+  const [so] = comConfianca([p(1, 300)], { recorde: null, rival: null });
+  assert.deepEqual([so.confianca, so.p], ['baixa', null]);
 });

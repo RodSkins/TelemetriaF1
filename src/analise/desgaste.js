@@ -1,4 +1,5 @@
 // Como o seu jeito de pilotar gasta o pneu: qual roda sofre mais, em que curvas e o que mudar.
+import { confiancaDoP, daCorrelacao } from './estatistica.js';
 import { nomeComposto } from '../constantes.js';
 import { LIMITE_PATINA, LIMITE_TRAVA, medirCurva } from './voltas.js';
 import { SAI_DE_FRENTE, SAI_DE_TRASEIRA } from './acerto.js';
@@ -84,13 +85,14 @@ export function analisarDesgaste({ voltas, grades, mapa, rivais }) {
     }
     return { n: c.n, nome: c.nome, lado: c.lado, parte: Math.round((mediana(l) / total) * 100), economia: Math.round(economia * 100), ...conselho(frente, pares.map(({ g }) => medirCurva(g, c))) };
   }).sort((a, b) => b.parte - a.parte).slice(0, 3);
-  const r = pares.length >= 6 && !medido ? correlacao(totais, gasto) : null, normal = mediana(gasto);
+  const r = pares.length >= 6 && !medido ? correlacao(totais, gasto) : null, normal = mediana(gasto), p = daCorrelacao(r, pares.length);
   return {
     composto: pares[0].v.composto, nomePneu: nomeComposto(pares[0].v.composto), voltas: pares.length, taxa: Number(taxa.toFixed(2)), pior, roda: RODAS[pior], frente, medido, curvas,
     rodas: porRoda.map((x) => Number(x.toFixed(1))), rivais: gastoDosRivais(rivais, pares[0].v.composto),
     // Uma volta que gastou bem mais que as outras: só conta quando passa de 10%.
     exageros: pares.map(({ v }, i) => ({ volta: v.numero, gasto: Number(gasto[i].toFixed(1)), pct: Math.round((gasto[i] / normal - 1) * 100) })).filter((x) => x.pct >= 10),
-    confianca: pares.length >= 5 && (medido || r >= 0.6) ? 'alta' : pares.length >= 5 && (r === null || r >= 0.3) ? 'media' : 'baixa',
+    // Medido pelo jogo curva a curva não precisa de teste; estimado pelo escorregamento, só vale se andar junto com o desgaste.
+    p, confianca: medido ? (pares.length >= 5 ? 'alta' : 'media') : confiancaDoP(p),
   };
 }
 

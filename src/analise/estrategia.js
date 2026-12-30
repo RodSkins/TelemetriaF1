@@ -1,4 +1,5 @@
 // Estratégia de paradas: escolhe pneus e voltas de parada que minimizam o tempo total restante.
+import { danoQuePesa } from './danos.js';
 import { CLIMAS, ehCorrida, ehPneuDeChuva, nomeComposto, nomePiloto } from '../constantes.js';
 import { limitar, media, mediana } from './util.js';
 
@@ -43,7 +44,7 @@ export function medirPerdaBox(sessao) {
 export function medirDegradacao(voltas) {
   const stints = [];
   for (const v of voltas) {
-    if (v.box || v.sc || v.largada || v.garagem || !v.completa) continue;
+    if (v.box || v.sc || v.largada || v.garagem || !v.completa || danoQuePesa(v.danos)) continue;
     const ult = stints.at(-1);
     if (ult && ult.composto === v.composto && v.idadePneu > ult.voltas.at(-1).idadePneu) ult.voltas.push(v);
     else stints.push({ composto: v.composto, voltas: [v] });

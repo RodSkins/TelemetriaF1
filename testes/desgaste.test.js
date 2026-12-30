@@ -33,7 +33,7 @@ test('desgaste: gravação antiga, sem o desgaste ao longo da volta, usa o quant
   const a = analisar(5, {}, false);
   assert.equal(a.medido, false);
   assert.equal(a.curvas[0].nome, 'Curva 1');
-  assert.equal(a.confianca, 'media');
+  assert.equal(a.confianca, 'baixa', 'com 5 voltas a relação com o desgaste não tem teste');
 });
 
 test('desgaste: compara com os adversários e ignora quem esconde a telemetria', () => {

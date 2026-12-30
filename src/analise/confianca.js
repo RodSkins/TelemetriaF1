@@ -1,51 +1,63 @@
-// Quanto dá para acreditar em cada conselho: alta, media ou baixa.
-import { erroDaMediana } from './aprendizado.js';
+// Quanto dá para acreditar em cada conselho, pelo p-valor: alta (p < 0,01), media (p < 0,05) ou baixa (pode ser acaso).
+import { FORTE, SIGNIFICATIVO, acimaDeUm, holm, maiorQue, textoP } from './estatistica.js';
 import { mediana } from './util.js';
 
-const PERDA_MINIMA = 60; // ms: abaixo disso não é prova de nada
-// Quanto a melhor de n voltas fica à frente da mediana só por acaso, em desvios. É por isso que a volta ideal sempre parece melhor que você.
-const ACASO = [0, 0, 0.56, 0.85, 1.03, 1.16, 1.27, 1.35, 1.42, 1.49, 1.54];
-const PESO = { alta: 1, media: 0.6, baixa: 0.25 };
+const PERDA_MINIMA = 60; // ms: abaixo disso não vale mexer, mesmo que seja certo
+const PISO = 20; // ms: a medição por curva não é mais fina que isto
+const ORDEM = { alta: 0, media: 1, baixa: 2 };
 
-export const porAmostras = (n, media, alta) => (n >= alta ? 'alta' : n >= media ? 'media' : 'baixa');
-
-/**
- * Prova de que você perde em cada curva contra uma volta que não saiu destas mesmas voltas (seu recorde em outro dia, um adversário).
- * O que a volta inteira perdeu por igual sai da conta: combustível, pneu e carro diferentes.
- * @param duracao ms de cada curva na volta de comparação
- * @returns Map curva -> { perda, voltas, forca } (0 = pode ser acaso, 1 = provável, 2 = quase certo)
- */
-export function provas(comparacoes, duracao) {
+/** Tempo de cada volta em cada curva contra a mesma referência, sem o que a volta inteira perdeu por igual (combustível, pneu, carro). */
+function residuos(comparacoes, duracao, minimo) {
   const porCurva = new Map();
   for (const { trechos } of comparacoes) {
     const uteis = trechos.map((t, i) => ({ t, d: duracao[i] })).filter(({ t }) => !t.saiu && !t.especial);
     if (uteis.length < 3) continue;
-    const comum = Math.max(0, mediana(uteis.map(({ t, d }) => t.propria / d)));
+    const comum = Math.max(minimo, mediana(uteis.map(({ t, d }) => t.propria / d)));
     for (const { t, d } of uteis) porCurva.set(t.n, [...(porCurva.get(t.n) ?? []), t.propria - comum * d]);
   }
-  return new Map([...porCurva].map(([n, l]) => {
-    const perda = Math.round(mediana(l)), erro = Math.max(10, erroDaMediana(l));
-    return [n, { perda, voltas: l.length, forca: l.length < 3 || perda < PERDA_MINIMA || perda < 2 * erro ? 0 : l.length >= 5 && perda >= 4 * erro ? 2 : 1 }];
+  return porCurva;
+}
+
+/**
+ * Você perde nesta curva, ou pode ser acaso?
+ * @param minhas suas voltas comparadas com uma volta de referência que não é delas
+ * @param outras voltas do outro lado (as do dia do recorde, as dos outros pilotos) contra a mesma referência. Com menos de 3,
+ *   vale só a volta de referência, e o teste conta que ela pode ter sido sorte.
+ * @returns Map curva -> { perda, voltas, bruto }; passe por corrigir() antes de usar
+ */
+export function provas(minhas, duracao, outras = []) {
+  const vistas = residuos(minhas, duracao, 0), a = residuos(minhas, duracao, -Infinity), b = residuos(outras, duracao, -Infinity);
+  return new Map([...vistas].map(([n, l]) => {
+    const deles = b.get(n) ?? [], grupo = deles.length >= 3;
+    const perda = Math.round(grupo ? mediana(a.get(n)) - mediana(deles) : mediana(l));
+    return [n, { perda, voltas: l.length, bruto: l.length < 3 ? null : grupo ? maiorQue(a.get(n), deles, PISO) : acimaDeUm(l, 0, PISO) }];
   }));
+}
+
+/** Corrige os p-valores de todas as curvas e comparações juntas. forca: 0 = pode ser acaso, 1 = significativo, 2 = muito significativo. */
+export function corrigir(...mapas) {
+  const itens = mapas.filter(Boolean).flatMap((m) => [...m.values()]), ps = holm(itens.map((x) => x.bruto));
+  itens.forEach((x, i) => { x.p = ps[i]; x.forca = x.p === null || x.perda < PERDA_MINIMA || x.p >= SIGNIFICATIVO ? 0 : x.p < FORTE ? 2 : 1; });
 }
 
 const s2 = (ms) => (ms / 1000).toFixed(2).replace('.', ',');
 
 /**
- * Marca cada curva com a confiança e põe na frente o que mais rende e é mais certo.
- * @param tipo referência usada na lista ('ideal', 'rival', 'historica'...)
- * @param recorde, rival { nome, provas } de provas(), ou null
+ * Marca cada curva com o p-valor e a confiança, e põe na frente as comprovadas.
+ * @param recorde, rival { nome, provas } já corrigidas, ou null. rival.grupo = vários pilotos, e não um só
  */
-export function comConfianca(prioridades, { tipo, recorde, rival }) {
+export function comConfianca(prioridades, { recorde, rival }) {
   return prioridades.map((p) => {
-    const h = recorde?.provas.get(p.n), r = rival?.provas.get(p.n);
-    const erro = Math.max(10, (1.25 * p.ruido) / Math.sqrt(p.voltas || 1));
-    const sobra = p.perda - (tipo === 'ideal' ? p.ruido * ACASO[Math.min(p.voltas, ACASO.length - 1)] : 0);
-    const propria = p.voltas >= 3 && sobra >= (tipo === 'ideal' ? 30 : PERDA_MINIMA) && sobra >= 2 * erro;
-    // O carro do adversário pode ser melhor naquele tipo de curva: sozinho ele nunca dá certeza.
-    const pontos = (h?.forca ?? 0) + (r?.forca && tipo !== 'rival' ? 1 : 0) + (propria ? 1 : 0);
-    const confianca = p.voltas < 3 || !pontos ? 'baixa' : pontos >= 2 && p.voltas >= 5 ? 'alta' : 'media';
-    const motivos = [h?.forca && `${s2(h.perda)} s mais lento que no ${recorde.nome}`, r?.forca && `${rival.nome} ganha ${s2(r.perda)} s aqui`, propria && !h?.forca && !r?.forca && 'a perda é maior que a sua variação normal'].filter(Boolean);
-    return { ...p, confianca, porque: motivos.join('; ') || (p.voltas < 3 ? 'poucas voltas para ter certeza' : 'a perda cabe na sua variação normal entre voltas: ainda não dá para chamar de vício') };
-  }).sort((a, b) => b.perda * PESO[b.confianca] - a.perda * PESO[a.confianca]);
+    const h = recorde?.provas.get(p.n), r = rival?.provas.get(p.n), testes = [h, r].filter((x) => x && x.p !== null && x.p !== undefined);
+    const boa = Math.max(h?.forca ?? 0, r?.forca ?? 0), usados = boa ? testes.filter((x) => x.forca) : testes;
+    const valor = usados.length ? Math.min(...usados.map((x) => x.p)) : null;
+    // O carro de um adversário pode ser melhor naquele tipo de curva: um só nunca dá certeza.
+    const confianca = !boa ? 'baixa' : (h?.forca === 2 || (rival?.grupo && r?.forca === 2)) ? 'alta' : 'media';
+    const motivos = [h?.forca && `${s2(h.perda)} s mais lento que no ${recorde.nome}`, r?.forca && `${rival.nome}: ${s2(r.perda)} s mais rápido aqui`].filter(Boolean);
+    const porque = motivos.length ? `${motivos.join('; ')} (${textoP(valor)})`
+      : valor === null ? 'Sem teste: faltam 3 voltas limpas suas e uma volta de outro dia ou de outro piloto para comparar'
+        : valor < SIGNIFICATIVO ? `A diferença existe (${textoP(valor)}), mas é pequena demais para valer a mudança` : `Pode ser acaso (${textoP(valor)}): a perda cabe na variação normal entre voltas`;
+    // O que vale a pena ganhar aqui: a perda comprovada, que pode ser maior que a perda contra a referência da tela.
+    return { ...p, ganho: Math.max(p.perda, h?.forca ? h.perda : 0, r?.forca ? r.perda : 0), p: valor, confianca, porque };
+  }).sort((a, b) => ORDEM[a.confianca] - ORDEM[b.confianca] || b.ganho - a.ganho);
 }

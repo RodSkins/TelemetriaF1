@@ -61,7 +61,9 @@ gravador.on('volta', ({ sessao, volta }) => {
       const debrief = servico.debrief(sessao, volta);
       web.enviar('volta', { sessaoId: sessao.id, volta: volta.numero, debrief });
       const pneu = servico.recadoPneu(sessao, volta);
-      if (pneu) web.enviar('radio', { mensagens: [pneu] });
+      const treino = servico.recadoTreino(sessao, volta);
+      const recados = [pneu, treino].filter(Boolean);
+      if (recados.length) web.enviar('radio', { mensagens: recados });
     } catch (e) { console.error('Falha ao analisar a volta:', e); }
   });
 });
@@ -71,6 +73,8 @@ gravador.on('botao', (n) => {
   if (tipo) web.enviar('radio', { mensagens: servico.relatorio(tipo).map((texto) => ({ nivel: 'info', texto })), pedido: true });
 });
 gravador.on('retorno', ({ sessao, volta }) => web.enviar('retorno', { sessaoId: sessao.id, volta }));
+gravador.on('fantasma', ({ sessao }) => web.enviar('fantasma', { sessaoId: sessao.id }));
+gravador.on('voltaFantasma', ({ sessao }) => web.enviar('fantasma', { sessaoId: sessao.id }));
 gravador.on('sessao', (s) => web.enviar('sessao', { id: s.id }));
 gravador.on('fim', (s) => web.enviar('fim', { id: s.id }));
 

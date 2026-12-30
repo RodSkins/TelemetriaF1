@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { chaveAuxilios } from './analise/tomada.js';
 import { ID } from './protocolo.js';
 import { saiuMesmo } from './analise/curvas.js';
 import { INFRACOES, PUNICOES, ehCorrida, nomePiloto, nomePista, superficieFora } from './constantes.js';
@@ -22,6 +23,16 @@ export function voltaCompleta(d, comprimento) {
   if (d.length < 50 || d[0] > 150 || d[d.length - 1] < comprimento - 150) return false;
   for (let i = 1; i < d.length; i++) if (d[i] - d[i - 1] > 150) return false;
   return true;
+}
+
+/** Se o jogo não mandar a velocidade do fantasma, ela sai da posição e do relógio. */
+function completarVelocidade(b) {
+  if (b.v.some((v) => v > 30)) return;
+  const n = b.d.length;
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 3), z = Math.min(n - 1, i + 3), dt = b.t[z] - b.t[a];
+    b.v[i] = dt > 0 ? Math.round(((b.d[z] - b.d[a]) / dt) * 3600) : 0;
+  }
 }
 
 /**
@@ -58,6 +69,8 @@ export class Gravador extends EventEmitter {
     this.saidaPista = null; // última vez em que o jogador saiu da pista: { n, volta, d, ms, rodas }
     this.fora = null;
     this.acabou = false; // cruzou a chegada, ou o resultado já veio
+    this.fantasma = null; // rival carregado na tomada de tempo
+    this.gravados = new Set(); // voltas de fantasma já guardadas nesta sessão
     this.congelada = false; // depois disso o relógio do jogo voltou: é replay, não é você dirigindo
   }
 
@@ -93,7 +106,7 @@ export class Gravador extends EventEmitter {
 
     switch (cab.id) {
       case ID.movimento: this.#porCarro(dados, 'mov'); break;
-      case ID.volta: this.#porCarro(dados, 'volta'); this.indicePB = dados.indicePB; break;
+      case ID.volta: this.#porCarro(dados, 'volta'); this.indicePB = dados.indicePB; this.indiceRival = dados.indiceRival; break;
       case ID.telemetria: this.#porCarro(dados, 'tel'); break;
       case ID.telemetria2: this.#porCarro(dados, 'tel2'); break;
       case ID.status: this.#porCarro(dados, 'status'); break;
@@ -103,6 +116,7 @@ export class Gravador extends EventEmitter {
       case ID.movimentoEx: this.movEx = dados; break;
       case ID.jogosPneus: if (dados.carro === this.jogador) this.jogosPneus = dados.jogos; break;
       case ID.sessao: this.#atualizarInfo(dados); break;
+      case ID.contraRelogio: this.#contraRelogio(dados.conjuntos); break;
       case ID.evento: this.#evento(dados); break;
       case ID.classificacao: this.#classificacao(dados); break;
     }
@@ -144,6 +158,37 @@ export class Gravador extends EventEmitter {
     s.tempAr = d.tempAr;
     s.previsaoAproximada = d.precisaoPrevisao === 1;
     s.previsoes = d.previsoes.slice(0, d.numPrevisoes).filter((p) => p.tipoSessao === d.tipo);
+  }
+
+  /** Tomada de tempo: o jogo repete o seu recorde e o único rival carregado. A lista de amigos ele não manda. */
+  #contraRelogio([, recorde, rival]) {
+    const s = this.sessao;
+    if (!s?.contraRelogio) return;
+    const limpo = ({ carro, equipe, valida, ...r }) => r;
+    if (recorde.tempo) s.recordeJogo = limpo(recorde);
+    const part = this.carros[rival.carro]?.part;
+    if (!rival.tempo || !part) { if (!rival.tempo) this.fantasma = null; return; }
+    const nome = (part.nome ?? '').trim(), f = { ...limpo(rival), nome: /^(player|jogador)?$/i.test(nome) ? null : nome };
+    if (this.fantasma?.tempo === f.tempo && this.fantasma.s1 === f.s1 && this.fantasma.nome === f.nome) return;
+    this.fantasma = f;
+    this.emit('fantasma', { sessao: s, fantasma: f });
+  }
+
+  #ehFantasma(i) { return Boolean(this.sessao.contraRelogio) && i !== this.jogador && (i === this.indicePB || i === this.indiceRival); }
+
+  /** O carro fantasma refaz a mesma volta sempre: basta guardar uma vez. */
+  #guardarFantasma(i, linha, tempo) {
+    const s = this.sessao, meu = i === this.indicePB, oficial = meu ? s.recordeJogo?.tempo : this.fantasma?.tempo;
+    // Se você chega antes, o fantasma recomeça sem terminar os últimos metros.
+    if (!oficial || tempo - oficial > 300 || oficial - tempo > 2500) return;
+    const chave = `${meu ? 'eu' : this.fantasma.nome}/${oficial}`;
+    if (this.gravados.has(chave)) return;
+    this.gravados.add(chave);
+    completarVelocidade(linha.buffer);
+    if (meu) { this.arm.salvarVolta(s.id, 'recorde', linha.buffer); s.recordeVolta = { tempo: oficial }; return; }
+    this.arm.salvarVolta(s.id, 'rival', linha.buffer);
+    s.rivalMelhor = { nome: this.fantasma.nome ?? 'Rival', volta: linha.numVolta, tempo: oficial };
+    this.emit('voltaFantasma', { sessao: s, fantasma: this.fantasma, amostras: linha.buffer });
   }
 
   #evento(e) {
@@ -260,8 +305,13 @@ export class Gravador extends EventEmitter {
 
   #amostrar(i) {
     const { volta, tel } = this.carros[i];
-    const souEu = i === this.jogador;
+    const souEu = i === this.jogador, fantasma = this.#ehFantasma(i);
     let linha = this.linhas.get(i);
+    // O fantasma recomeça junto com você, sem contar volta: relógio que zera com a pista completa é volta terminada.
+    if (fantasma && linha && volta.tempoAtual < (linha.buffer.t.at(-1) ?? 0) - 50 && voltaCompleta(linha.buffer.d, this.info.comprimento)) {
+      this.#guardarFantasma(i, linha, linha.buffer.t.at(-1));
+      linha = null;
+    }
     if (linha?.terminou) {
       // Depois da chegada, o que vier não é volta nova: abrir outra apagaria a última.
       if (volta.resultado === 3 || (souEu && this.acabou)) return;
@@ -277,13 +327,13 @@ export class Gravador extends EventEmitter {
     } else if (linha && volta.numVolta !== linha.numVolta) linha = null;
 
     // Bandeirada: em alguns casos o número da volta não avança depois da última.
-    if (linha && (volta.resultado === 3 || this.#zerouNaChegada(linha, volta))) {
+    if (linha && !fantasma && (volta.resultado === 3 || this.#zerouNaChegada(linha, volta))) {
       this.#concluir(i, linha, volta);
       linha.terminou = true;
       if (souEu && ehCorrida(this.sessao.tipo)) this.acabou = true;
       return;
     }
-    if (volta.resultado !== 2) return;
+    if (volta.resultado !== 2 && !fantasma) return;
     if (souEu) this.#vigiarPista(volta, tel);
     linha ??= this.#novaLinha(i, volta.numVolta);
     const b = linha.buffer;
@@ -307,7 +357,12 @@ export class Gravador extends EventEmitter {
     if (this.info.safetyCar === 1 || this.info.safetyCar === 2) { if (!linha.sc) linha.scEm = volta.tempoAtual; linha.sc = true; }
     if (volta.distancia < 0 || (b.d.length && volta.distancia <= b.d[b.d.length - 1])) return;
 
-    if (souEu) this.#marcarAmarela(linha, volta);
+    if (souEu) {
+      this.#marcarAmarela(linha, volta);
+      const s = this.sessao, { status } = this.eu, aux = s.assistencias && status ? { ...s.assistencias, tracao: status.controleTracao, abs: status.abs } : null;
+      if (linha.auxilios && aux && chaveAuxilios(aux) !== chaveAuxilios(linha.auxilios)) linha.auxiliosMudaram = true;
+      if (aux) linha.auxilios = aux;
+    }
     const amostra = { d: volta.distancia, t: volta.tempoAtual, v: tel.velocidade, acel: tel.acelerador, freio: tel.freio, marcha: tel.marcha };
     if (souEu) this.#completarAmostra(amostra, linha);
     for (const c in b) b[c].push(c in CASAS ? Number((amostra[c] ?? 0).toFixed(CASAS[c])) : amostra[c] ?? 0);
@@ -401,6 +456,7 @@ export class Gravador extends EventEmitter {
   #concluirRival(i, linha, volta, tempo, completa) {
     const { part, status, danos } = this.carros[i];
     if (!tempo) return;
+    if (this.#ehFantasma(i)) { if (completa) this.#guardarFantasma(i, linha, tempo); return; }
     const s = this.sessao;
     const r = (s.rivais[i] ??= { nome: nomePiloto(part, i), voltas: [] });
     const nomeAtual = nomePiloto(part, i);
@@ -422,7 +478,7 @@ export class Gravador extends EventEmitter {
     }
     if (limpa && tempo < this.melhorRival) {
       this.melhorRival = tempo;
-      s.rivalMelhor = { nome: i === this.indicePB && s.contraRelogio ? 'Seu recorde (fantasma)' : r.nome, volta: linha.numVolta, tempo };
+      s.rivalMelhor = { nome: r.nome, volta: linha.numVolta, tempo };
       this.arm.salvarVolta(s.id, 'rival', linha.buffer);
     }
   }
@@ -449,6 +505,7 @@ export class Gravador extends EventEmitter {
       velMax: linha.buffer.v.reduce((a, b) => Math.max(a, b), 0), radar: arred(volta.velMaxRadar, 1),
       gapFrente: setorMs(volta.frenteMin, volta.frenteMs), gapLider: setorMs(volta.liderMin, volta.liderMs),
       clima: this.info.clima, tempPista: this.info.tempPista,
+      auxilios: linha.auxilios ?? null, auxiliosMudaram: linha.auxiliosMudaram,
       danos: danos && { asaD: Math.max(danos.asaDE, danos.asaDD), asaT: danos.asaT, assoalho: danos.assoalho, difusor: danos.difusor, lateral: danos.lateral },
       acerto: acerto?.asaDianteira || acerto?.pressaoFreio ? arredondarAcerto(acerto) : null,
     };

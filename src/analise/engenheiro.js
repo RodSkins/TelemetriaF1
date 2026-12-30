@@ -4,7 +4,7 @@ import { MODOS_ERS } from './energia.js';
 
 const s1 = (ms) => (ms / 1000).toFixed(1).replace('.', ',');
 const num = (x, casas = 1) => x.toFixed(casas).replace('.', ',');
-const PECAS = [['asa', 'na asa dianteira'], ['assoalho', 'no assoalho'], ['difusor', 'no difusor'], ['lateral', 'na lateral']];
+const PECAS = [['asa', 'na asa dianteira'], ['asaT', 'na asa traseira'], ['assoalho', 'no assoalho'], ['difusor', 'no difusor'], ['lateral', 'na lateral']];
 const DESGASTE = [[75, ' Risco de furo: pare logo.'], [65, ' O ritmo vai cair.'], [50, '']];
 const QUENTE = 112; // °C na superfície
 const DISPUTA_DURA = 700; // ms: a diferença para o vizinho oscila; carga, box e safety car não
@@ -85,7 +85,8 @@ export class Engenheiro {
     if (e.retornos !== a.retornos) {
       for (const k of this.ditos) if (/^(aviso|pena|dt|sg|anulada|box|desgaste|temp)-/.test(k)) this.ditos.delete(k);
       for (const [lim] of DESGASTE) if (e.desgaste >= lim) this.ditos.add(`desgaste-${lim}`);
-      this.danos = { ...e.danos };
+      // O dano que continua no carro e ainda não foi dito segue sendo novidade; o que foi desfeito pode voltar.
+      this.danos = Object.fromEntries(PECAS.map(([p]) => [p, Math.min(this.danos?.[p] ?? 0, e.danos?.[p] ?? 0)]));
       this.quente = [null, null]; this.gaps = {}; this.guiaVisto = { estado: this.guiaVisto.estado, desde: e.agora };
       this.band = { cor: e.bandeira, desde: e.agora }; this.amarela &&= e.bandeira === 3;
       this.ant = e;
@@ -108,9 +109,13 @@ export class Engenheiro {
 
     for (const [peca, onde] of PECAS) {
       const x = e.danos?.[peca] ?? 0;
+      if (this.danos?.[peca] >= 10 && x < 5) {
+        this.danos = { ...this.danos, [peca]: x };
+        if (peca === 'asa') saida.push({ nivel: 'info', tema: 'pneus', texto: 'Asa dianteira nova: o carro voltou ao normal.' });
+      }
       if (x >= 10 && x - (this.danos?.[peca] ?? 0) >= 10) {
         this.danos = { ...this.danos, [peca]: x };
-        const extra = peca !== 'asa' ? ' Perde pressão aerodinâmica.' : x >= 40 ? ' Vale trocar a asa na parada.' : ' O carro vai sair mais de frente.';
+        const extra = peca !== 'asa' ? ' Perde pressão aerodinâmica.' : x >= 40 ? ' O carro vai sair de frente: freie antes. Vale trocar a asa na parada.' : ' O carro vai sair mais de frente.';
         saida.push({ nivel: x >= 40 ? 'alto' : 'info', tema: 'pneus', texto: `Dano ${onde}: ${Math.round(x)}%.${extra}` });
       }
     }

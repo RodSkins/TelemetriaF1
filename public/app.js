@@ -165,8 +165,8 @@ $('#sessoesPainel').addEventListener('click', async (e) => {
 document.addEventListener('click', (e) => { if (escolha.aberta && e.target.isConnected && !e.target.closest('.sessoes')) abrirSessoes(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && escolha.aberta) { abrirSessoes(false); $('#sessaoBotao').focus(); } });
 
-const telas = { vivo: telaVivo, engenheiro: telaEngenheiro, voltas: telaVoltas, aprender: telaAprender, pilotagem: telaPilotagem, acerto: telaAcerto, corrida: telaCorrida, rivais: telaRivais, estrategia: telaEstrategia, conexao: telaConexao };
-const TITULOS = { voltas: 'Voltas e curvas', aprender: 'Como melhorar', pilotagem: 'Pilotagem', acerto: 'Acerto', corrida: 'Corrida', rivais: 'Rivais', estrategia: 'Estratégia' };
+const telas = { vivo: telaVivo, engenheiro: telaEngenheiro, voltas: telaVoltas, aprender: telaAprender, pilotagem: telaPilotagem, acerto: telaAcerto, tomada: telaTomada, corrida: telaCorrida, rivais: telaRivais, estrategia: telaEstrategia, conexao: telaConexao };
+const TITULOS = { voltas: 'Voltas e curvas', aprender: 'Como melhorar', pilotagem: 'Pilotagem', acerto: 'Acerto', tomada: 'Tomada de tempo', corrida: 'Corrida', rivais: 'Rivais', estrategia: 'Estratégia' };
 async function desenhar() {
   const pedido = ++est.pedido, aba = est.aba;
   conteudo.classList.add('carregando');
@@ -345,16 +345,17 @@ function pintarVivo() {
         <p class="nota">${p.marcha}ª marcha, no mínimo ${p.vMin} km/h</p>`
     : '<div class="heroi">–</div><p class="nota">Depois da primeira volta limpa</p>'}</div>${mapa}</section>
     <section class="cartao q-disputa" aria-label="${q.corrida ? 'Disputa' : 'Posição na sessão'}">${q.corrida ? `${vizinhoVivo('à frente', q.frente)}<div class="minha-pos"><b>P${q.posicao}</b><span>${q.carros ? `de ${q.carros}` : 'você'}</span><span class="so-baixa">volta ${q.numVolta}${q.totalVoltas ? `/${q.totalVoltas}` : ''}</span></div>${vizinhoVivo('atrás', q.tras)}`
+    : q.tomada ? `<h2>Rival${q.tomada.rival?.nome ? `: ${esc(q.tomada.rival.nome)}` : ''}</h2><div class="heroi"><span class="curto">${tempo(q.tomada.rival?.tempo)}</span></div><p class="nota">${!q.tomada.rival ? 'Nenhum rival carregado no jogo' : q.melhor ? `${dif(q.melhor - q.tomada.rival.tempo)} s para a sua melhor volta aqui` : 'Complete uma volta limpa para comparar'}</p>`
     : `<h2>Posição na sessão</h2><div class="heroi">P${q.posicao}</div>`}</section>
     <section class="cartao q-carro"><div class="q-titulo"><h2>${pneu(q.compostoId, q.composto ?? '–')}, ${quantas(q.idadePneu ?? 0, 'volta', 'voltas')}</h2>${carro.resumo}</div>
-      <div class="carro-vivo"><div>${roda(2, 'Diant. esq.')}${roda(0, 'Tras. esq.')}</div>${carro.desenho}<div>${roda(3, 'Diant. dir.')}${roda(1, 'Tras. dir.')}</div></div>${gasto || '<p class="nota">O número é quanto cada pneu já gastou.</p>'}</section>
+      <div class="carro-vivo"><div>${roda(2, 'Diant. esq.')}${roda(0, 'Tras. esq.')}</div>${carro.desenho}<div>${roda(3, 'Diant. dir.')}${roda(1, 'Tras. dir.')}</div></div>${gasto || `<p class="nota">${q.tomada ? 'Na tomada de tempo o pneu não gasta.' : 'O número é quanto cada pneu já gastou.'}</p>`}</section>
     <section class="cartao q-energia"><div class="velocimetro"><div><span class="grande">${q.velocidade}</span><span class="nota">km/h</span></div>
       <div class="marcha" role="img" aria-label="Marcha">${q.marcha === 0 ? 'N' : q.marcha < 0 ? 'R' : q.marcha}</div></div>
-      <div class="pedais"><span class="pedal">Acelerador</span>${medidor(q.acel * 100, 'bom-m pedal')}<span class="pedal">Freio</span>${medidor(q.freio * 100, 'critico pedal')}<span>Bateria <b>${ers}%</b></span>${medidor(ers)}</div>
+      <div class="pedais"><span class="pedal">Acelerador</span>${medidor(q.acel * 100, 'bom-m pedal')}<span class="pedal">Freio</span>${medidor(q.freio * 100, 'critico pedal')}${q.tomada ? '' : `<span>Bateria <b>${ers}%</b></span>${medidor(ers)}`}</div>
       ${modoBateria(q.guia)}</section>
     <section class="cartao q-prova" aria-label="${q.corrida ? 'Até a bandeirada' : 'Esta volta'}"><dl>
       ${q.corrida ? cel('Próxima parada', !par ? '–' : par.fim ? 'Nenhuma' : `Volta ${par.volta}`, !par ? 'plano a partir da volta 2' : par.fim ? 'vá até o fim' : esc(`${par.nome.toLowerCase()}${par.retorno ? `. ${par.retorno}` : ''}`)) : ''}
-      ${cel('Combustível', q.combustivel == null ? '–' : `<span class="${q.corrida && q.combustivel < 0 ? 'ruim' : ''}">${!q.corrida ? '' : q.combustivel >= 0 ? '+' : '−'}${num(Math.abs(q.combustivel), 1)}</span>`, q.corrida ? 'voltas de sobra' : 'voltas no tanque')}
+      ${q.tomada ? '' : cel('Combustível', q.combustivel == null ? '–' : `<span class="${q.corrida && q.combustivel < 0 ? 'ruim' : ''}">${!q.corrida ? '' : q.combustivel >= 0 ? '+' : '−'}${num(Math.abs(q.combustivel), 1)}</span>`, q.corrida ? 'voltas de sobra' : 'voltas no tanque')}
       ${cel('Clima', `<span class="palavra">${esc(q.tempoClima ?? '–')}</span>`, q.mudaClima ? `${esc(q.mudaClima.nome.toLowerCase())} em ${q.mudaClima.minutos} min (${q.mudaClima.chuva}%)` : `pista a ${q.tempPista} °C`)}
       ${cel('Punições', `<span class="${q.penalidades || q.pendentes ? 'ruim' : ''}">${q.penalidades ? `${q.penalidades} s` : q.pendentes ? 'No box' : 'Nenhuma'}</span>`, `${quantas(q.avisos, 'aviso', 'avisos')} de pista${q.pendentes ? `, ${q.pendentes} a cumprir` : ''}`)}</dl></section>`;
   pintarRecado();
@@ -392,7 +393,7 @@ function pintarEngenheiro() {
   pintarRecado();
   el.innerHTML = `${estadoDoCarro(est.quadro?.danos, est.quadro?.desgaste).lista}<div class="duas"><div><h2>Últimos recados</h2>${radio.length ? `<ul class="recados">${radio.slice(0, 3).map((m) => `<li class="${m.nivel === 'alto' ? 'alto' : ''}"><span class="nota">Volta ${m.volta}</span>${esc(m.texto)}</li>`).join('')}</ul>` : '<p class="nota">Nada por enquanto.</p>'}
     ${plano ? `<h2 class="solto">Plano de paradas</h2>${barraStints(plano.stints)}<p>${textoParadas(plano)}</p>${motivoPlano(plano)}` : ''}</div>
-    <div><h2>O que corrigir da volta ${d ? d.volta : 'anterior'}</h2>${!quer('curvas') ? '<p class="nota">O assunto "Curvas e pilotagem" está desligado.</p>' : d ? `<p class="nota sub">${tempo(d.tempo)}, <span class="${classeDif(d.tempo - d.referencia.tempo)}">${dif(d.tempo - d.referencia.tempo)} s</span> contra a referência${d.valida ? '' : '. <span class="ruim">Volta anulada</span>'}</p>
+    <div><h2>O que corrigir da volta ${d ? d.volta : 'anterior'}</h2>${!quer('curvas') ? '<p class="nota">O assunto "Curvas e pilotagem" está desligado.</p>' : d && !d.referencia ? `<ul class="lista">${d.frases.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : d ? `<p class="nota sub">${tempo(d.tempo)}, <span class="${classeDif(d.tempo - d.referencia.tempo)}">${dif(d.tempo - d.referencia.tempo)} s</span> contra a referência${d.valida ? '' : '. <span class="ruim">Volta anulada</span>'}</p>
     <ul class="lista">${d.trechos.slice(0, 3).map((t) => itemTrecho(t, d.trechos[0].perda)).join('') || '<li>Nada relevante a corrigir nesta volta.</li>'}</ul>` : '<p class="nota">O recado chega ao fim de cada volta completa.</p>'}</div></div>`;
   const alertas = $('#alertas');
   if (alertas) alertas.innerHTML = (e?.aoVivo ? e.alertas : []).filter((a) => quer(a.tema)).map(cartaoAlerta).join('');
@@ -403,32 +404,34 @@ const itemTrecho = (t, maximo) => { const c = t.causas[0], s = simples && c?.sim
 // ---------- Voltas e curvas ----------
 const mapaGrande = (a, perdas, selecionada, largura = 520, altura = 340) => mapaPista({ largura, altura, mapa: a, perdas, selecionada });
 const legendaMapa = '<div class="legenda"><span><i style="background:#eb6263"></i>perde tempo</span><span><i style="background:#6e6e6e"></i>igual</span><span><i style="background:var(--voce)"></i>ganha tempo</span></div>';
+const listaCurvas = (lista, campo) => `<ol class="lista prioridades">${lista.map((p, i) => `<li><div class="linha"><span><span class="ordem">${i + 1}</span><button type="button" class="link" data-curva="${p.n}"><b>${esc(p.nome)}</b></button> <span class="nota">à ${p.lado}</span></span><b class="ruim num">${dif(p[campo], 2)} s</b></div>
+  ${p.causa ? `<p>${esc(p.causa.titulo)}</p>${faca(esc(p.causa.acao))}` : '<p>Compare com o seu recorde ou com outro piloto para ver a causa.</p>'}<div class="chips">${seloErro(p)}${seloConfianca(p.confianca, p.porque, p.p)}</div>${mais('Por que o app diz isso?', `<p class="nota">${esc(p.porque)}</p>`)}</li>`).join('')}</ol>`;
 async function telaVoltas(vigente) {
   if (/^carro/.test(est.ref) && est.refSessao !== est.id) est.ref = 'auto'; // em outra sessão, o mesmo número é outro piloto
   const a = await api(`analise?${new URLSearchParams({ id: est.id, volta: est.volta, ref: est.ref })}`);
   if (!vigente()) return;
-  const opVoltas = a.voltas.filter((v) => v.completa).map((v) => `<option value="${v.numero}" ${v.numero === a.volta ? 'selected' : ''}>Volta ${v.numero} · ${tempo(v.tempo)}${v.limpa ? '' : v.box ? ' · box' : v.valida ? '' : ' · anulada'}</option>`).join('');
+  const opVoltas = a.voltas.filter((v) => v.completa).map((v) => `<option value="${v.numero}" ${v.numero === a.volta ? 'selected' : ''}>Volta ${v.numero} · ${tempo(v.tempo)}${v.limpa ? '' : v.box ? ' · box' : !v.valida ? ' · anulada' : v.dano ? ' · danificado' : ''}</option>`).join('');
   const nomesRef = [['auto', 'Automática', true], ['rival', 'Adversário mais rápido', a.referencias?.rival], ['historica', 'Seu recorde na pista', a.referencias?.historica], ['ideal', 'Sua volta ideal', a.referencias?.ideal],
     ...(a.sessao.corrida ? [['frente', 'Carro à sua frente', a.referencias?.frente], ['tras', 'Carro atrás de você', a.referencias?.tras]] : [])];
   const opRef = ([v, n, ok]) => `<option value="${v}" ${v === est.ref ? 'selected' : ''} ${ok ? '' : 'disabled'}>${n}</option>`, pilotos = a.referencias?.pilotos ?? [];
   const filtro = opVoltas ? `<div class="filtros"><label class="campo">Volta analisada<select id="fVolta">${opVoltas}</select></label>
-    <label class="campo">Comparar com<select id="fRef">${nomesRef.map(opRef).join('')}<optgroup label="Melhor volta de cada piloto">${pilotos.map((p) => opRef([p.ref, `${p.pos ? `P${p.pos} · ` : ''}${esc(p.nome)} · ${tempo(p.tempo)}`, true])).join('') || opRef(['', 'Só em sessões gravadas a partir de agora', false])}</optgroup></select></label></div>` : '';
-  if (a.vazio) { conteudo.innerHTML = `${abertura({ nome: 'Voltas e curvas', frase: 'Ainda não dá para comparar', apoio: esc(a.vazio), filtro })}<div class="grade">${cartao('c12', 'Voltas da sessão', tabelaVoltas(a))}</div>`; est.repintar = null; ligarFiltros(); return; }
+    <label class="campo">Comparar com<select id="fRef">${nomesRef.map(opRef).join('')}${(a.referencias?.fantasmas ?? []).length ? `<optgroup label="Tomada de tempo">${a.referencias.fantasmas.map((p) => opRef([p.ref, `${esc(p.nome)} · ${tempo(p.tempo)}`, true])).join('')}</optgroup>` : ''}<optgroup label="Melhor volta de cada piloto">${pilotos.map((p) => opRef([p.ref, `${p.pos ? `P${p.pos} · ` : ''}${esc(p.nome)} · ${tempo(p.tempo)}`, true])).join('') || opRef(['', 'Só em sessões gravadas a partir de agora', false])}</optgroup></select></label></div>` : '';
+  if (a.vazio) { conteudo.innerHTML = `${abertura({ nome: 'Voltas e curvas', frase: 'Ainda não dá para comparar', apoio: esc(a.vazio), filtro })}${avisoDados(a.dados)}<div class="grade">${cartao('c12', 'Voltas da sessão', tabelaVoltas(a))}</div>`; est.repintar = null; ligarFiltros(); return; }
 
   const v = a.voltas.find((x) => x.numero === a.volta), delta = v.tempo - a.referencia.tempo;
   const porCurva = Object.fromEntries(a.comparacao.trechos.map((t) => [t.n, t]));
-  const prioridades = a.prioridades.filter((p) => p.perda >= 30 && p.causa).slice(0, 3), deslizes = a.prioridades.flatMap((p) => (p.pontuais ?? []).map((x) => ({ ...x, nome: p.nome }))).sort((x, y) => y.perda - x.perda).slice(0, 4);
-  const ganho = prioridades.reduce((s, p) => s + p.perda, 0), emOrdem = [...a.prioridades].sort((x, y) => x.n - y.n);
+  const prioridades = a.prioridades.filter((p) => p.confianca !== 'baixa').slice(0, 3), suspeitas = a.prioridades.filter((p) => p.confianca === 'baixa' && p.perda >= 30 && p.causa).slice(0, 3), deslizes = a.prioridades.flatMap((p) => (p.pontuais ?? []).map((x) => ({ ...x, nome: p.nome }))).sort((x, y) => y.perda - x.perda).slice(0, 4);
+  const ganho = prioridades.reduce((s, p) => s + p.ganho, 0), emOrdem = [...a.prioridades].sort((x, y) => x.n - y.n);
   const diferenteOficial = a.mapa.oficiais && a.mapa.oficiais !== a.mapa.curvas.length;
   const pior = a.comparacao.trechos.reduce((m, t) => (t.perda > (m?.perda ?? 0) ? t : m), null);
   conteudo.innerHTML = `${abertura({ nome: 'Voltas e curvas',
-    frase: prioridades.length ? `Dá para ganhar <span class="bom">${num(ganho / 1000, 2)} s</span> por volta em ${quantas(prioridades.length, 'curva', 'curvas')}` : 'Nenhuma curva com perda clara contra esta referência',
-    apoio: prioridades.length ? `Comece pela <b>${esc(prioridades[0].nome)}</b>. Conta feita com as suas voltas limpas, já sem o efeito do pneu gasto.` : 'Compare com outra referência para procurar mais tempo.', filtro,
+    frase: prioridades.length ? `Dá para ganhar <span class="bom">${num(ganho / 1000, 2)} s</span> por volta em ${quantas(prioridades.length, 'curva', 'curvas')}` : suspeitas.length ? 'Nenhuma curva com perda comprovada ainda' : 'Nenhuma curva com perda clara contra esta referência',
+    apoio: prioridades.length ? `Comece pela <b>${esc(prioridades[0].nome)}</b>. Só entram diferenças com significância estatística, já sem o efeito do pneu gasto.` : suspeitas.length ? `A maior suspeita é a <b>${esc(suspeitas[0].nome)}</b>, mas ainda pode ser acaso. Mais voltas limpas, em mais de um dia, resolvem a dúvida.` : 'Compare com outra referência para procurar mais tempo.', filtro,
     figura: `<div id="mapa"></div>${legendaMapa}`,
     numeros: [[`Volta ${v.numero}`, tempo(v.tempo), [v.s1, v.s2, v.s3].map((s) => num(s / 1000, 1)).join(' + ')], ['Referência', tempo(a.referencia.tempo), esc(a.referencia.nome)], ['Diferença', `${dif(delta)} s`, pior ? `a maior parte na ${esc(pior.nome)}` : '', classeDif(delta)], ['Sua volta ideal', tempo(a.ideal), a.ideal ? 'o seu melhor de cada trecho somado' : 'precisa de duas voltas limpas']] })}
     ${partes('voltas', [['curvas', 'Onde perde tempo', `<section class="cartao c6 estica"><h2>O que corrigir primeiro</h2>
-      ${prioridades.length ? `<ol class="lista prioridades">${prioridades.map((p, i) => `<li><div class="linha"><span><span class="ordem">${i + 1}</span><button type="button" class="link" data-curva="${p.n}"><b>${esc(p.nome)}</b></button> <span class="nota">à ${p.lado}</span></span><b class="ruim num">${dif(p.perda, 2)} s</b></div>
-        <p>${esc(p.causa.titulo)}</p>${faca(esc(p.causa.acao))}<div class="chips">${seloErro(p)}${seloConfianca(p.confianca, p.porque)}</div>${mais('Por que o app diz isso?', `<p class="nota">${esc(p.porque)}</p>`)}</li>`).join('')}</ol>` : '<p>Nada relevante contra esta referência.</p>'}
+      ${prioridades.length ? listaCurvas(prioridades, 'ganho') : '<p>Nenhuma perda comprovada: nada aqui passou no teste de significância.</p>'}
+      ${!suspeitas.length ? '' : prioridades.length ? mais(quantas(suspeitas.length, 'suspeita sem prova', 'suspeitas sem prova'), listaCurvas(suspeitas, 'perda')) : `<h3>Suspeitas, ainda sem prova</h3>${listaCurvas(suspeitas, 'perda')}`}${EXPLICA_P}
       ${deslizes.length ? mais(`${quantas(deslizes.length, 'erro', 'erros')} de uma volta só`, `<p class="nota">Não são vício: não precisa mudar o jeito de fazer a curva.</p><ul class="lista">${deslizes.map((x) => `<li class="linha"><span>Volta ${x.volta}, ${esc(x.nome)}</span><b class="num">${dif(x.perda, 2)} s</b></li>`).join('')}</ul>`) : ''}</section>
       <section class="cartao c6 estica"><h2>Volta ${v.numero}, curva por curva</h2><p class="nota sub">Contra ${esc(a.referencia.nome)}. Clique em uma curva para ver a telemetria dela.</p>
       ${barrasZero(emOrdem.map((p) => { const t = porCurva[p.n]; return { rotulo: p.nome, valor: t.perda, texto: `${dif(t.perda, 2)} s`, dados: `data-curva="${p.n}"`, dica: t.causas[0]?.titulo ?? 'Sem diferença relevante' }; }))}</section>`],
@@ -442,6 +445,7 @@ async function telaVoltas(vigente) {
       ${emOrdem.map((p) => { const t = porCurva[p.n], c = t.causas[0] ?? p.causa; return `<tr data-curva="${p.n}"><td><button type="button" class="link">${esc(p.nome)}</button> <span class="nota">${p.lado}</span></td><td class="n ${classeDif(t.perda)}">${dif(t.perda)}</td><td class="n">${dif(p.perda)}</td><td class="n">±${num(p.variacao / 1000, 2)}</td>
         <td class="n">${t.voce.vMin} (${t.referencia.vMin})</td><td class="livre">${c ? esc(c.titulo) : '–'}</td><td><button type="button" class="link" data-renomear="${p.n}">renomear</button></td></tr>`; }).join('')}
       </tbody></table></div><p><button type="button" id="recalcular">Detectar as curvas de novo</button></p></section>`]])}`;
+  $('.abertura').insertAdjacentHTML('afterend', avisoDados(a.dados));
   if (a.observacao) $('.abertura').insertAdjacentHTML('afterend', `<div class="alerta" role="note"><b>Atenção</b><span>${esc(a.observacao)}</span></div>`);
   ligarFiltros();
   const pintar = () => { pintarMapa(a, porCurva); pintarGraficos(a, porCurva); };
@@ -468,13 +472,13 @@ function ligarFiltros() {
 function tabelaVoltas(a) {
   const validas = a.voltas.filter((v) => v.completa && v.valida);
   const menor = (campo, lista) => lista.reduce((m, v) => (v[campo] > 0 && v[campo] < m ? v[campo] : m), Infinity);
-  const melhor = { tempo: menor('tempo', a.voltas.filter((v) => v.limpa)), s1: menor('s1', validas), s2: menor('s2', validas), s3: menor('s3', validas) };
+  const melhor = { tempo: menor('tempo', a.voltas.filter((v) => v.valeTempo)), s1: menor('s1', validas), s2: menor('s2', validas), s3: menor('s3', validas) };
   const celula = (v, campo, texto) => `<td class="n ${v.valida && v[campo] === melhor[campo] ? 'melhor' : ''}">${texto}</td>`;
   return `<p class="nota" style="margin-bottom:12px">Em verde, o seu melhor tempo e os seus melhores setores da sessão. Clique em uma volta para analisar.</p>
   <div class="rolagem"><table><thead><tr><th>Volta</th><th class="n">Tempo</th><th class="n">S1</th><th class="n">S2</th><th class="n">S3</th><th>Pneu</th><th class="n">Desgaste</th><th class="n">Máxima</th><th>Situação</th></tr></thead><tbody>${a.voltas.map((v) => `
   <tr ${v.completa ? `data-volta="${v.numero}"` : ''} class="${v.numero === a.volta ? 'atual' : ''}"><td>${v.completa ? `<button type="button" class="link">${v.numero}</button>` : v.numero}</td>${celula(v, 'tempo', tempo(v.tempo))}${['s1', 's2', 's3'].map((s) => celula(v, s, v[s] ? num(v[s] / 1000, 3) : '–')).join('')}
   <td>${pneu(v.composto, v.nomeComposto)} <span class="nota">${v.idadePneu ?? 0} v</span></td><td class="n">${v.desgasteFim ? `${Math.round(Math.max(...v.desgasteFim))}%` : '–'}</td><td class="n">${v.velMax} km/h</td>
-  <td>${[!v.completa && 'incompleta', v.box && 'box', v.largada && 'largada', v.sc && 'safety car', !v.valida && 'anulada', v.flashback && 'flashback'].filter(Boolean).map((x) => `<span class="etiqueta">${x}</span>`).join(' ') || '<span class="selo bom">limpa</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+  <td>${[!v.completa && 'incompleta', v.box && 'box', v.largada && 'largada', v.sc && 'safety car', !v.valida && 'anulada', v.dano && `${v.dano.nome} ${v.dano.pct}%`, v.flashback && 'flashback'].filter(Boolean).map((x) => `<span class="etiqueta">${x}</span>`).join(' ') || '<span class="selo bom">limpa</span>'}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function pintarMapa(a, porCurva) {
@@ -563,28 +567,53 @@ function mostrarDica(html, x, y) {
 // ---------- Como melhorar (para quem está começando) ----------
 const seloErro = (p) => (p.voltas < 3 ? '' : `<span class="selo ${p.constante ? 'alto' : 'medio'}">${p.constante ? 'repete' : 'às vezes'}: ${p.repetiu} de ${p.voltas} voltas</span>`);
 const NIVEL_CONFIANCA = { alta: [3, 'confiança alta'], media: [2, 'confiança média'], baixa: [1, 'confiança baixa'] };
-const seloConfianca = (n, porque) => (NIVEL_CONFIANCA[n] ? `<span class="certeza"${porque ? ` title="${esc(porque)}"` : ''}><span class="barras" aria-hidden="true">${[1, 2, 3].map((k) => `<i class="${k <= NIVEL_CONFIANCA[n][0] ? 'cheia' : ''}"></i>`).join('')}</span>${NIVEL_CONFIANCA[n][1]}</span>` : '');
+const textoP = (p) => (p == null ? 'sem teste' : p < 0.001 ? 'p < 0,001' : `p = ${num(p, p < 0.1 ? 3 : 2)}`);
+/** `p` só aparece quando a chamada informa: null = não deu para testar. */
+const seloConfianca = (n, porque, p) => (NIVEL_CONFIANCA[n] ? `<span class="certeza"${porque ? ` title="${esc(porque)}"` : ''}><span class="barras" aria-hidden="true">${[1, 2, 3].map((k) => `<i class="${k <= NIVEL_CONFIANCA[n][0] ? 'cheia' : ''}"></i>`).join('')}</span>${NIVEL_CONFIANCA[n][1]}${p === undefined ? '' : ` <b class="num">${textoP(p)}</b>`}</span>` : '');
+const EXPLICA_P = mais('O que é o p?', '<p class="nota">É a chance de o acaso, sozinho, mostrar uma diferença deste tamanho. Abaixo de 0,05 o app trata como comprovado (confiança média); abaixo de 0,01, como muito seguro (alta). O valor já é corrigido porque muitas curvas são testadas de uma vez. Ele prova que a diferença existe, não que a dica vai resolver: isso você confirma nas voltas seguintes.</p>');
+/** Poucas voltas para conselhos concretos: diz quantas faltam. */
+const avisoDados = (d) => (d && !d.suficiente ? `<div class="alerta" role="note"><b>${d.faltam ? 'Dados insuficientes para conselhos concretos' : 'Falta com quem comparar'}</b><span>${esc(d.texto)}</span></div>` : '');
 const recolhido = (titulo, sub, corpo) => `<details class="cartao c12 abre"><summary><h2>${titulo}</h2><span class="nota">${sub}</span></summary>${corpo}</details>`;
+const seloTreino = (r) => { const [classe, nome] = { melhorou: ['bom', 'funcionou'], piorou: ['alto', 'piorou'], semEfeito: ['medio', 'sem efeito'], faltam: ['medio', 'em andamento'] }[r?.veredito] ?? ['medio', 'sem medição']; return `<span class="selo ${classe}">${nome}</span>`; };
+/** A mesma dica já foi testada em outra curva? */
+function notaDica(tr, p) {
+  const t = tr?.feitos.find((x) => x.codigo && x.codigo === p.causa.codigo);
+  return t ? `<p class="nota">Você já testou esta dica na ${esc(t.nome)}, ${esc(t.pista)}: ${{ melhorou: 'funcionou', piorou: 'piorou', semEfeito: 'não fez diferença' }[t.resultado.veredito]}.</p>` : '';
+}
+function cartaoTreino(tr) {
+  const t = tr?.ativo, r = t?.resultado;
+  if (!t) return '';
+  return `<section class="cartao em-treino"><div class="linha"><h2>Treinando: ${esc(t.nome)}</h2>${seloTreino(r)}</div>${t.dica ? faca(esc(t.dica.faca)) : ''}
+    ${r ? `<div class="linha"><span>${r.voltas} de ${tr.total} voltas limpas</span>${medidor((r.voltas / tr.total) * 100)}</div>` : ''}<p>${esc(t.texto)}</p>
+    ${mais('Como o app confere', `<p class="nota">Compara o seu tempo nesta curva com o de antes do treino, já descontando pneu e combustível. O resultado sai na 4ª, na 8ª ou na ${tr.total}ª volta limpa, e não a cada volta: olhar toda hora acharia melhora onde não há.</p>`)}<button type="button" id="encerrarTreino">Encerrar o treino</button></section>`;
+}
 async function telaAprender(vigente) {
   const id = est.id;
-  const [a, m] = id ? await Promise.all([api(`analise?${new URLSearchParams({ id })}`), api(`mapa?id=${encodeURIComponent(id)}`)]) : [null, null];
+  const [a, m, tr] = id ? await Promise.all([api(`analise?${new URLSearchParams({ id })}`), api(`mapa?id=${encodeURIComponent(id)}`), api(`treino?id=${encodeURIComponent(id)}`)]) : [null, null, null];
   if (!vigente()) return;
-  const treinar = (a?.prioridades ?? []).filter((p) => p.perda >= 30 && p.causa?.simples).slice(0, 3);
+  const treinar = (a?.prioridades ?? []).filter((p) => p.ganho >= 30 && p.causa?.simples).slice(0, 3);
   const sobre = Object.fromEntries((m?.mapa?.curvas ?? []).map((c) => [c.n, c]));
   const perdas = Object.fromEntries((a?.prioridades ?? []).map((p) => [p.n, p.perda]));
-  conteudo.innerHTML = `${abertura({ nome: 'Como melhorar', frase: treinar.length ? `Treine primeiro a ${esc(treinar[0].nome)}` : id ? 'Nenhuma curva para treinar agora' : 'O básico de uma volta rápida',
+  conteudo.innerHTML = `${abertura({ nome: 'Como melhorar', frase: treinar.length ? (treinar[0].confianca === 'baixa' ? `Suspeita: ${esc(treinar[0].nome)}, ainda sem prova` : `Treine primeiro a ${esc(treinar[0].nome)}`) : id ? 'Nenhuma curva para treinar agora' : 'O básico de uma volta rápida',
     apoio: treinar.length ? 'Uma curva por vez: só passe para a próxima quando a primeira sair igual em três voltas seguidas.' : esc(!id ? 'Complete duas voltas na pista e as suas curvas aparecem aqui, explicadas passo a passo.' : a.vazio ?? 'Você está perto da sua melhor volta em todas elas.') })}
-    ${treinar.length ? `<section class="treino"><div class="treino-lista" role="group" aria-label="Curvas para treinar">${treinar.map((p, i) => `<button type="button" data-treino="${i}"><span class="ordem">${i + 1}</span><span><b>${esc(p.nome)}</b><small>à ${esc(p.lado)}, ${esc(sobre[p.n]?.onde ?? '')}</small></span><b class="ruim num">${dif(p.perda, 2)} s</b></button>`).join('')}</div><div class="cartao" id="licao" aria-live="polite"></div></section>` : ''}
+    ${avisoDados(a?.dados)}${cartaoTreino(tr)}
+    ${treinar.length ? `<section class="treino"><div class="treino-lista" role="group" aria-label="Curvas para treinar">${treinar.map((p, i) => `<button type="button" data-treino="${i}"><span class="ordem">${i + 1}</span><span><b>${esc(p.nome)}</b><small>à ${esc(p.lado)}, ${esc(sobre[p.n]?.onde ?? '')}</small></span><b class="ruim num">${dif(p.ganho, 2)} s</b></button>`).join('')}</div><div class="cartao" id="licao" aria-live="polite"></div></section>` : ''}
     <div class="grade basico"><h2 class="c12">O básico</h2>${recolhido('Toda curva tem quatro passos', 'frear, virar, tocar por dentro e acelerar', `<div class="licao-curva">${desenhoCurva()}<ol class="lista">${PASSOS_CURVA.map(([cor, nome, texto], i) => `<li><span class="ordem passo-${cor}">${i + 1}</span><b>${nome}</b><p>${texto}</p></li>`).join('')}</ol></div>
       ${faca('É melhor entrar devagar e sair rápido do que entrar rápido e sair devagar. A velocidade da saída acompanha você na reta inteira.')}`)}
     ${m?.mapa ? recolhido('Qual curva é qual', 'o mapa numerado da pista', `<div class="grade"><div class="c7"><p class="nota">A bolinha branca é a linha de chegada. Clique em um número para ver como reconhecer a curva.</p><div id="mapaCurvas"></div><div id="qualCurva" role="status"></div></div>
     <div class="c5"><h3>Na ordem da volta</h3><ol class="lista curvas-ordem">${m.mapa.curvas.map((c) => `<li><button type="button" class="link" data-ver-curva="${c.n}"><b>${esc(c.nome)}</b></button> <span class="nota">à ${esc(c.lado)}, ${esc(c.onde)}</span></li>`).join('')}</ol></div></div>`) : ''}
-    ${recolhido('Palavras que o engenheiro usa', 'o que quer dizer cada termo', `<dl class="palavras">${PALAVRAS.map(([p, t]) => `<div><dt>${p}</dt><dd>${t}</dd></div>`).join('')}</dl>`)}</div>`;
+    ${recolhido('Palavras que o engenheiro usa', 'o que quer dizer cada termo', `<dl class="palavras">${PALAVRAS.map(([p, t]) => `<div><dt>${p}</dt><dd>${t}</dd></div>`).join('')}</dl>`)}
+    ${tr?.feitos.length ? recolhido('O que já funcionou com você', 'treinos terminados, em todas as pistas', `<ul class="lista">${tr.feitos.map((t) => `<li><div class="linha"><b>${esc(t.nome)}, ${esc(t.pista)}</b>${seloTreino(t.resultado)}</div>${t.dica ? `<p>${esc(t.dica.faca)}</p>` : ''}<p class="nota">${esc(t.texto)}</p></li>`).join('')}</ul>`) : ''}</div>`;
+  const encerrar = $('#encerrarTreino');
+  if (encerrar) encerrar.onclick = async () => { try { await api('encerrar-treino', { id: tr.ativo.id }); desenhar(); } catch (e) { alert(`Não foi possível encerrar: ${e.message}`); } };
   const licao = (i) => {
     const p = treinar[i], s = p.causa.simples;
     for (const b of conteudo.querySelectorAll('[data-treino]')) b.setAttribute('aria-pressed', Number(b.dataset.treino) === i);
-    $('#licao').innerHTML = `<div class="licao"><div>${m?.mapa ? miniMapa({ ...m, curva: p.n }) : ''}<div class="chips">${seloErro(p)}${seloConfianca(p.confianca)}</div></div>
-      <ol class="tres"><li><h3>O que aconteceu</h3><p>${esc(s.oque)}</p></li><li class="destaque"><h3>Faça assim</h3><p>${esc(s.faca)}</p></li><li><h3>Deu certo se</h3><p>${esc(s.sinal)}</p></li></ol></div>${p.porque ? `<p class="nota">Por que esta curva: ${esc(p.porque)}</p>` : ''}`;
+    $('#licao').innerHTML = `<div class="licao"><div>${m?.mapa ? miniMapa({ ...m, curva: p.n }) : ''}<div class="chips">${seloErro(p)}${seloConfianca(p.confianca, p.porque, p.p)}</div></div>
+      <ol class="tres"><li><h3>O que aconteceu</h3><p>${esc(s.oque)}</p></li><li class="destaque"><h3>Faça assim</h3><p>${esc(s.faca)}</p></li><li><h3>Deu certo se</h3><p>${esc(s.sinal)}</p></li></ol></div>${p.porque ? `<p class="nota">Por que esta curva: ${esc(p.porque)}</p>` : ''}
+      ${notaDica(tr, p)}${tr?.ativo ? '' : '<p><button type="button" class="principal" id="treinar">Treinar esta curva</button> <span class="nota">O app compara as suas próximas voltas com as de antes e diz se funcionou.</span></p><p class="nota ruim" id="erroTreino" role="alert"></p>'}`;
+    const b = $('#treinar');
+    if (b) b.onclick = async () => { try { await api('treino', { id, curva: p.n }); desenhar(); } catch (e) { $('#erroTreino').textContent = `${e.message}.`; } };
   };
   if (treinar.length) { licao(0); for (const b of conteudo.querySelectorAll('[data-treino]')) b.onclick = () => licao(Number(b.dataset.treino)); }
   est.repintar = null;
@@ -619,17 +648,17 @@ async function telaAcerto(vigente) {
   const pos = (campo, x) => { const [, min, max] = a.campos[campo]; return Math.max(0, Math.min(100, ((x - min) / (max - min)) * 100)); };
   const regua = (campo, de, para, nomeDe, nomePara) => { const [, min, max] = a.campos[campo], i = Math.min(pos(campo, de), pos(campo, para)), l = Math.abs(pos(campo, de) - pos(campo, para)); return `<div class="faixa" role="img" aria-label="${nomeDe} ${fmt(campo, de)}, ${nomePara} ${fmt(campo, para)}, numa faixa de ${fmt(campo, min)} a ${fmt(campo, max)}">${de == null || para == null ? '' : `<s style="left:${i}%;width:${l}%"></s>`}${de == null ? '' : `<i class="hoje" style="left:${pos(campo, de)}%"></i>`}${para == null ? '' : `<i class="teste" style="left:${pos(campo, para)}%"></i>`}</div>`; };
   const s0 = a.sugestoes[0], focos = new Set(s0 ? partesAcerto(s0.campo) : []);
-  conteudo.innerHTML = `${abertura({ nome: 'Acerto', frase: s0 ? `${esc(s0.rotulo)}: de ${fmt(s0.campo, s0.de)} para <span class="voce">${fmt(s0.campo, s0.para)}</span>` : a.atual ? 'Seu acerto está bom para o que o app mediu' : 'O jogo ainda não enviou o acerto',
-    apoio: s0 ? `${esc(a.sintomas[0]?.texto ?? s0.motivo)}. Mude só este item, dê três voltas limpas e veja se melhorou.` : a.voltasAvaliadas ? 'Nenhum desequilíbrio claro.' : 'Complete algumas voltas fora do box para o app medir o carro.',
+  conteudo.innerHTML = `${abertura({ nome: 'Acerto', frase: s0?.confianca === 'baixa' ? 'Nenhuma mudança comprovada ainda' : s0 ? `${esc(s0.rotulo)}: de ${fmt(s0.campo, s0.de)} para <span class="voce">${fmt(s0.campo, s0.para)}</span>` : a.atual ? 'Seu acerto está bom para o que o app mediu' : 'O jogo ainda não enviou o acerto',
+    apoio: s0?.confianca === 'baixa' ? `A primeira suspeita é: ${esc(s0.motivo.split('; ')[0].toLowerCase())}. Ainda pode ser acaso: dê mais voltas limpas com este acerto.` : s0 ? `${esc(s0.motivo.split('; ')[0])}. Mude só este item, dê três voltas limpas e veja se melhorou.` : a.voltasAvaliadas ? 'Nenhum desequilíbrio claro.' : 'Complete algumas voltas fora do box para o app medir o carro.',
     figura: s0 ? `<div class="carro-acerto">${desenhoCarro((k) => (focos.has(k) ? 'foco' : ''), (k) => (focos.has(k) ? 'mudar aqui' : 'sem mudança agora'))}</div>` : '' })}
-    ${a.parcFerme ? '<div class="alerta" role="note"><b>Parque fechado</b><span>Na corrida só dá para mexer na asa dianteira, durante a parada. Use o resto no próximo treino.</span></div>' : ''}
+    ${avisoDados(a.dados)}${a.parcFerme ? '<div class="alerta" role="note"><b>Parque fechado</b><span>Na corrida só dá para mexer na asa dianteira, durante a parada. Use o resto no próximo treino.</span></div>' : ''}
     ${partes('acerto', [['mudar', 'O que mudar', `<section class="cartao c7 estica"><h2>Teste nesta ordem, um por vez</h2>
       ${a.sugestoes.length ? `<ol class="lista">${a.sugestoes.map((s, i) => `<li><div class="linha"><span><span class="ordem">${i + 1}</span><b>${esc(s.rotulo)}</b></span><span class="de-para">${fmt(s.campo, s.de)} → <b>${fmt(s.campo, s.para)}</b></span></div>
-        <div class="faixa-linha"><span class="nota">${fmt(s.campo, a.campos[s.campo][1])}</span>${regua(s.campo, s.de, s.para, 'Hoje', 'testar')}<span class="nota">${fmt(s.campo, a.campos[s.campo][2])}</span></div><p class="nota">${esc(s.motivo.split('; ')[0])}</p></li>`).join('')}</ol><p class="nota legenda-regua"><i class="hoje"></i>hoje <i class="teste"></i>valor a testar</p>` : `<p>${a.atual ? 'Sem mudanças recomendadas com os dados atuais.' : 'Aparece quando o jogo enviar o acerto do seu carro.'}</p>`}</section>
-      <section class="cartao c5 estica"><h2>O que o carro está fazendo</h2><p class="nota sub">Medido em ${quantas(a.voltasAvaliadas, 'volta', 'voltas')}. ${a.voltasAvaliadas ? seloConfianca(a.confianca) : ''}</p>
-      <ul class="lista">${a.sintomas.map((s) => `<li><div class="linha"><b>${esc(s.texto)}</b><span class="selo ${s.nivel}">${s.nivel === 'alto' ? 'forte' : 'moderado'}</span></div><p class="nota">${esc(s.valor)}</p></li>`).join('') || `<li>${a.voltasAvaliadas ? 'O carro está neutro.' : 'Ainda sem voltas para medir.'}</li>`}</ul>
+        <div class="faixa-linha"><span class="nota">${fmt(s.campo, a.campos[s.campo][1])}</span>${regua(s.campo, s.de, s.para, 'Hoje', 'testar')}<span class="nota">${fmt(s.campo, a.campos[s.campo][2])}</span></div><p class="nota">${esc(s.motivo.split('; ')[0])}</p><div class="chips">${s.regra ? '<span class="certeza">regra do jogo, não depende de teste</span>' : seloConfianca(s.confianca, '', s.p)}</div></li>`).join('')}</ol>${mais('O que o p prova aqui?', '<p class="nota">Que o carro tem mesmo esse comportamento. Se a mudança deixa você mais rápido, só o teste em "Melhorou ou não?" responde.</p>')}<p class="nota legenda-regua"><i class="hoje"></i>hoje <i class="teste"></i>valor a testar</p>` : `<p>${a.atual ? 'Sem mudanças recomendadas com os dados atuais.' : 'Aparece quando o jogo enviar o acerto do seu carro.'}</p>`}</section>
+      <section class="cartao c5 estica"><h2>O que o carro está fazendo</h2><p class="nota sub">Medido em ${quantas(a.voltasAvaliadas, 'volta', 'voltas')}.</p>
+      <ul class="lista">${a.sintomas.map((s) => `<li><div class="linha"><b>${esc(s.texto)}</b><span class="selo ${s.nivel}">${s.nivel === 'alto' ? 'forte' : 'moderado'}</span></div><p class="nota">${esc(s.valor)}, ${textoP(s.p)}</p></li>`).join('') || `<li>${a.voltasAvaliadas ? 'O carro está neutro.' : 'Ainda sem voltas para medir.'}</li>`}</ul>
       ${a.auxilios?.length ? mais('Como os seus auxílios entram na conta', `<ul class="lista">${a.auxilios.map((x) => `<li><b>${esc(x.nome)}</b><p class="nota">${esc(x.texto)}</p></li>`).join('')}</ul>`) : ''}</section>`],
-    ['comparar', 'Melhorou ou não?', `${cartao('c12', 'Teste da última mudança', cartaoAB(a.testeAB, fmt))}
+    ['comparar', 'Melhorou ou não?', `${cartao('c12', 'Teste da última mudança', cartaoAB(a.testeAB, fmt), `Só entram ${a.comparadoCom.grupo} nesta pista com os seus auxílios de agora.${a.comparadoCom.deFora ? ` ${quantas(a.comparadoCom.deFora, 'volta ficou', 'voltas ficaram')} de fora por ser de outro tipo de sessão ou com outros auxílios.` : ''}`)}
       ${cartao('c12', 'Acertos que você já usou nesta pista', a.comparacao.length ? `<div class="rolagem"><table><thead><tr><th>De quando</th><th>Pneu</th><th class="n">Voltas</th><th class="n">Melhor</th><th class="n">Ritmo normal</th><th class="n">Asas</th><th class="n">Diferencial</th><th class="n">Barras</th><th class="n">Balanço</th></tr></thead><tbody>${a.comparacao.slice(0, 12).map((c, i) => `<tr class="${i ? '' : 'atual'}"><td>${esc(c.origem)}</td><td>${esc(c.composto)}</td><td class="n">${c.voltas}</td><td class="n ${i ? '' : 'melhor'}">${tempo(c.melhor)}</td><td class="n">${tempo(c.mediana)}</td><td class="n">${c.acerto.asaDianteira} / ${c.acerto.asaTraseira}</td><td class="n">${c.acerto.difAcelerando} / ${c.acerto.difSoltando}</td><td class="n">${c.acerto.barraDianteira} / ${c.acerto.barraTraseira}</td><td class="n">${c.acerto.balancoFreio}%</td></tr>`).join('')}</tbody></table></div>` : '<p class="nota">Aparece depois da primeira volta limpa.</p>')}`],
     ['ficha', 'Ficha completa', cartao('c12', `Seu acerto e o ponto de partida para ${esc(a.sessao.pista)}${a.molhado ? ' (chuva)' : ''}`, `<p class="nota legenda-regua"><i class="hoje"></i>o seu <i class="teste"></i>ponto de partida</p><div class="grupos">${GRUPOS_ACERTO.map(([nome, campos]) => `<div><h3>${nome}</h3>${campos.map((c) => `<div class="ficha"><span>${esc(a.campos[c][0])}</span><span class="num"><b>${fmt(c, a.atual?.[c])}</b> <span class="voce">${fmt(c, a.base?.[c])}</span></span>${regua(c, a.atual?.[c], a.base?.[c], 'O seu', 'ponto de partida')}</div>`).join('')}</div>`).join('')}</div>`,
       a.base ? `Ponto de partida: acerto publicado pela GIGA para o F1 25 (out/2025).${a.carro2026 ? ' Foi feito para os carros de 2025; com o carro de 2026, use só como direção.' : ''}` : 'Não há acerto publicado para esta pista na base do app.')]])}`;
@@ -642,6 +671,75 @@ function cartaoAB(ab, fmt) {
   return `<div class="linha"><span class="chips">${ab.mudancas.map((m) => `<span class="etiqueta">${esc(m.rotulo)}: ${fmt(m.campo, m.de)} → ${fmt(m.campo, m.para)}</span>`).join('')}</span><span class="selo ${selo[0]}">${selo[1]}</span></div>
     ${faca(esc(ab.texto))}${ab.mudancas.length > 1 ? `<p class="nota">Você mudou ${ab.mudancas.length} itens de uma vez: não dá para saber qual deles fez a diferença.</p>` : ''}
     <div class="rolagem"><table><thead><tr><th>Acerto (pneu ${esc(ab.composto.toLowerCase())})</th><th class="n">Voltas limpas</th><th class="n">Ritmo normal</th><th class="n">Melhor</th></tr></thead><tbody>${linha('Anterior', ab.antes)}${linha('Atual', ab.depois)}</tbody></table></div>`;
+}
+
+// ---------- Tomada de tempo ----------
+const COMO_RIVAL = `<ol class="lista numerada"><li>No jogo, abra a tomada de tempo desta pista e entre na tabela de tempos dos amigos.</li><li>Escolha a volta e carregue-a como rival (fantasma).</li><li>Vá para a pista com o app aberto: o tempo aparece aqui na hora. Para comparar curva por curva, dê uma volta completa com o fantasma na pista.</li><li>Marque o piloto como amigo. O tempo fica guardado mesmo quando você trocar de rival.</li></ol><p class="nota">O jogo só envia ao app um rival por vez, o que está carregado. A lista de amigos ele não envia. Os nomes dos menus podem variar.</p>`;
+/** "1:23.456" ou "83,456" em milissegundos; NaN se não der para entender. */
+function lerTempo(texto) {
+  const m = /^(?:(\d{1,2}):)?(\d{1,3})(?:[.,](\d{1,3}))?$/.exec(texto.trim());
+  return m ? (Number(m[1] ?? 0) * 60 + Number(m[2])) * 1000 + Number((m[3] ?? '').padEnd(3, '0')) : NaN;
+}
+const TAG_PLACAR = (p) => [p.eu && p.doJogo && 'recorde do jogo', p.amigo && 'amigo', p.rival && 'rival atual', p.manual && 'anotado à mão'].filter(Boolean).map((x) => ` <span class="etiqueta">${x}</span>`).join('');
+function tabelaPlacar(t) {
+  const acoes = (p) => p.eu ? '' : [p.id && !p.nome ? `<button type="button" class="link" data-nomear="${p.id}">dar nome</button>` : '',
+    p.nome ? `<button type="button" class="link" data-amigo="${esc(p.nome)}" data-sim="${p.amigo ? '' : 1}">${p.amigo ? 'tirar dos amigos' : 'marcar como amigo'}</button>` : '', p.id ? `<button type="button" class="link" data-apagar="${p.id}" data-de="${esc(p.nome ?? 'rival sem nome')}">apagar tempo</button>` : ''].filter(Boolean).join(' · ');
+  return `<div class="rolagem"><table><thead><tr><th>Piloto</th><th class="n">Tempo</th><th class="n">Para você</th><th class="n">Setor 1</th><th class="n">Setor 2</th><th class="n">Setor 3</th><th></th></tr></thead><tbody>
+    ${t.placar.map((p) => `<tr class="${p.eu ? 'atual' : ''}"><td class="livre"><b>${esc(p.nome ?? 'Rival sem nome')}</b>${TAG_PLACAR(p)}${p.avisos?.length ? `<div class="nota">${esc(p.avisos.join('; '))}</div>` : ''}</td><td class="n"><b>${tempo(p.tempo)}</b></td>
+      <td class="n ${p.eu ? '' : classeDif(-(p.dif ?? 0))}">${p.eu ? '–' : dif(p.dif)}</td>${[0, 1, 2].map((i) => `<td class="n ${p.eu ? '' : classeDif(-(p.setores?.[i] ?? 0))}">${p.eu ? (p[`s${i + 1}`] ? num(p[`s${i + 1}`] / 1000, 3) : '–') : dif(p.setores?.[i])}</td>`).join('')}<td class="livre nota">${p.tempo ? '' : 'sem tempo nesta pista. '}${acoes(p)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="nota">Negativo quer dizer que a outra volta foi mais rápida que a sua.</p>`;
+}
+async function telaTomada(vigente) {
+  if (est.contraSessao !== est.id) est.contra = '';
+  const t = await api(`tomada?${new URLSearchParams({ id: est.id, contra: est.contra ?? '' })}`);
+  if (!vigente()) return;
+  const eu = t.placar.find((p) => p.eu), outros = t.placar.filter((p) => !p.eu && p.tempo), rival = outros.find((p) => p.rival), c = t.curvas;
+  const alvo = eu && (outros.filter((p) => p.dif < 0).at(-1) ?? null); // o próximo a bater
+  const pior = alvo && [0, 1, 2].filter((i) => alvo.setores[i] < 0).sort((a, b) => alvo.setores[a] - alvo.setores[b])[0];
+  const e = t.efeito, selo = { melhorou: ['bom', 'mais rápido'], piorou: ['alto', 'mais lento'], inconclusivo: ['medio', 'pode ser acaso'], faltam: ['medio', 'faltam voltas'] }[e?.veredito];
+  const perdas = c?.trechos.filter((x) => x.perda >= 30 && x.causa).sort((a, b) => b.perda - a.perda).slice(0, 3) ?? [];
+  conteudo.innerHTML = `${abertura({ nome: `Tomada de tempo · ${esc(t.sessao.pista)}`,
+    frase: !eu ? 'Nenhuma tomada de tempo nesta pista ainda' : alvo ? `Faltam <span class="ruim">${num(-alvo.dif / 1000, 3)} s</span> para passar ${esc(alvo.nome ?? 'o rival')}` : outros.length ? 'Você está na frente de todos os tempos guardados' : `Sua melhor volta: ${tempo(eu.tempo)}`,
+    apoio: !eu ? 'Entre em Contra o relógio no jogo com o app aberto e complete uma volta válida.' : alvo ? (pior === undefined ? 'Anote também os setores para saber em que parte da volta está a diferença.' : `A maior parte está no <b>setor ${pior + 1}</b> (${num(-alvo.setores[pior] / 1000, 3)} s).`) : outros.length ? '' : 'Carregue a volta de um amigo como rival no jogo para comparar.',
+    numeros: eu ? [['Sua melhor', tempo(eu.tempo), eu.doJogo ? 'recorde informado pelo jogo' : `volta ${eu.numero}, ${new Date(eu.inicio).toLocaleDateString('pt-BR')}`], ['Rival atual', rival ? tempo(rival.tempo) : '–', rival ? esc(rival.nome ?? 'sem nome') : 'nenhum carregado'],
+      ['Seus melhores setores somados', tempo(t.ideal?.tempo), t.ideal && t.melhor ? `${num((t.melhor.tempo - t.ideal.tempo) / 1000, 3)} s a ganhar só juntando` : ''], ['Voltas limpas', t.total, `em ${quantas(t.sessoes, 'sessão', 'sessões')}`]] : [] })}
+    ${partes('tomada', [['placar', 'Amigos e rival', `<section class="cartao c12"><h2>Placar desta pista</h2>${t.placar.length ? tabelaPlacar(t) : '<p>Nenhum tempo guardado.</p>'}</section>
+      <section class="cartao c6 estica"><h2>Como trazer a volta de um amigo</h2>${COMO_RIVAL}</section>
+      <section class="cartao c6 estica"><h2>Anotar um tempo à mão</h2><p class="nota sub">Para um amigo que você não carregou como rival. Os setores são opcionais.</p>
+        <form class="linha-form" id="anotar"><label class="campo">Nome<input name="nome" required maxlength="40" autocomplete="off"></label><label class="campo">Tempo (1:23.456)<input name="tempo" required inputmode="decimal" autocomplete="off"></label>${[1, 2, 3].map((i) => `<label class="campo">Setor ${i}<input name="s${i}" size="7" inputmode="decimal" autocomplete="off"></label>`).join('')}<button type="submit">Guardar</button><span class="ruim" role="alert"></span></form></section>`],
+    ['curvas', 'Curva por curva', eu && (c ? `<section class="cartao c6 estica"><h2>Onde está a diferença</h2><p class="nota sub">Sua melhor volta gravada no app: ${tempo(t.melhor.tempo)}.</p><div class="filtros"><label class="campo">Comparar com<select id="fContra">${c.opcoes.map((o) => `<option value="${o.id}" ${o.id === c.contra ? 'selected' : ''}>${esc(o.nome)}</option>`).join('')}</select></label></div>
+      ${barrasZero(c.trechos.map((x) => ({ rotulo: x.nome, valor: x.perda, texto: `${dif(x.perda, 2)} s`, dica: x.causa?.titulo ?? 'Sem diferença relevante' })))}</section>
+      <section class="cartao c6 estica"><h2>O que tentar</h2><p class="nota sub">É uma volta contra outra: serve de pista, não prova um hábito. O jogo não envia os pedais de outros pilotos, só a velocidade.</p>
+      ${perdas.length ? `<ol class="lista">${perdas.map((x) => `<li><div class="linha"><b>${esc(x.nome)}</b><b class="ruim num">${dif(x.perda, 2)} s</b></div><p>${esc(simples && x.causa.simples ? x.causa.simples.oque : x.causa.titulo)}</p>${faca(esc(simples && x.causa.simples ? x.causa.simples.faca : x.causa.acao))}</li>`).join('')}</ol>` : '<p>Nenhuma curva com perda clara.</p>'}<p><button type="button" id="verTelemetria">Ver os gráficos em Voltas e curvas</button></p></section>`
+      : cartao('c12', 'Curva por curva', '<p>Falta a volta gravada de um amigo ou rival. Carregue o fantasma no jogo e dê uma volta completa com ele na pista e o app aberto.</p>'))],
+    ['evolucao', 'Evolução', t.voltas.length > 1 && `<section class="cartao c12"><h2>Suas voltas limpas, da mais antiga à mais nova</h2><div id="gt"></div><p class="nota">Até as últimas 40. ${rival ? 'A linha laranja é o rival atual.' : ''}</p></section>`],
+    ['auxilios', 'Auxílios', t.auxilios.length ? `<section class="cartao c6 estica"><div class="linha"><h2>Fazem diferença no seu tempo?</h2>${selo ? `<span class="selo ${selo[0]}">${selo[1]}</span>` : ''}</div>${faca(esc(e.texto))}
+      <div class="rolagem"><table><thead><tr><th>Auxílios</th><th class="n">Voltas limpas</th><th class="n">Ritmo normal</th><th class="n">Melhor</th></tr></thead><tbody>${e.linhas.map((l) => `<tr class="${l.atual ? 'atual' : ''}"><td class="livre">${l.atual ? 'Os de agora' : l.mudou.map((m) => esc(`${m.nome}: ${m.para}`)).join('; ')}</td><td class="n">${l.voltas}</td><td class="n"><b>${tempo(l.normal)}</b></td><td class="n">${tempo(l.melhor)}</td></tr>`).join('')}</tbody></table></div></section>
+      <section class="cartao c6 estica"><h2>Na sua última volta limpa</h2><ul class="ajudas">${t.auxilios.map((x) => `<li><span>${esc(x.nome)}${x.pesa ? '' : ' <span class="nota">(não muda o carro)</span>'}</span><b>${esc(x.atual)}</b></li>`).join('')}</ul><p class="nota">Se você mudar algum que mexe no carro, o app separa as voltas: acerto, treino e provas das curvas só comparam voltas com os mesmos auxílios.</p></section>` : '']])}`;
+  const pintar = () => {
+    const el = $('#gt'), n = t.voltas.length;
+    if (!el || !n) return;
+    const x = t.voltas.map((_, i) => i + 1);
+    el.innerHTML = linhas({ largura: larguraDe(el), altura: 240, titulo: 'Minutos e segundos', x, marcasX: x.filter((i) => i === 1 || i === n || i % Math.ceil(n / 8) === 0), formatoY: (s) => tempo(s * 1000).slice(0, -2),
+      series: [{ cor: 'var(--voce)', y: t.voltas.map((v) => v.tempo / 1000) }, ...(rival ? [{ cor: 'var(--ref)', y: x.map(() => rival.tempo / 1000) }] : [])] });
+  };
+  pintar(); est.repintar = pintar;
+  const mudar = async (corpo) => { try { await api('fantasma', corpo); desenhar(); } catch (erro) { alert(`Não foi possível salvar: ${erro.message}`); } };
+  for (const b of conteudo.querySelectorAll('[data-amigo]')) b.onclick = () => mudar({ acao: 'amigo', nome: b.dataset.amigo, sim: Boolean(b.dataset.sim) });
+  for (const b of conteudo.querySelectorAll('[data-nomear]')) b.onclick = () => { const nome = prompt('Nome deste piloto'); if (nome) mudar({ acao: 'renomear', id: Number(b.dataset.nomear), nome }); };
+  for (const b of conteudo.querySelectorAll('[data-apagar]')) b.onclick = () => { if (confirm(`Apagar o tempo guardado de ${b.dataset.de} nesta pista?`)) mudar({ acao: 'apagar', id: Number(b.dataset.apagar) }); };
+  $('#anotar').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = ev.target, campo = (k) => f.elements[k].value, s = ['s1', 's2', 's3'].map(campo), erro = f.querySelector('[role=alert]');
+    try {
+      const ms = lerTempo(campo('tempo'));
+      if (Number.isNaN(ms)) throw new Error('Escreva o tempo assim: 1:23.456');
+      await api('fantasma', { acao: 'anotar', sessao: t.sessao.id, nome: campo('nome'), tempo: ms, setores: s.some((x) => x.trim()) ? s.map(lerTempo) : [] });
+      desenhar();
+    } catch (x) { erro.textContent = x.message; }
+  };
+  if ($('#fContra')) $('#fContra').onchange = (ev) => { est.contra = ev.target.value; est.contraSessao = est.id; desenhar(); };
+  if ($('#verTelemetria')) $('#verTelemetria').onclick = async () => { await carregarSessoes(c.sessao); est.volta = String(c.volta); est.curva = null; est.ref = `fantasma${c.contra}`; abrirAba('voltas'); };
 }
 
 // ---------- Pilotagem ----------
@@ -670,18 +768,18 @@ async function telaPilotagem(vigente) {
       ['Troca de marcha', t.cambio ? `${t.cambio.giro}%` : 'Automática', t.cambio ? `do giro máximo; ${t.cambio.cedo} cedo, ${t.cambio.tarde} no corte` : 'câmbio automático ou sem dados', t.cambio && t.cambio.cedo + t.cambio.tarde >= 3 ? 'ruim' : '']] : [] })}
     ${partes('pilotagem', [['tecnica', 'Técnica', t && cartao('c12', 'O que treinar na técnica', `<ul class="lista">${t.dicas.map((d) => `<li><b>${esc(d.titulo)}</b><p class="nota">${esc(d.detalhe)}</p>${faca(esc(d.acao))}</li>`).join('') || '<li>Nada a corrigir nesta volta.</li>'}</ul>`, `Volta ${p.volta}${p.referencia ? `, comparada com ${esc(p.referencia)}` : ''}. Os limites são estimativas e melhoram com as suas voltas.`)],
     ['pneus', 'Gasto de pneu', cartaoGasto(p.pneus)],
-    ['nivel', 'Seu nível', `<section class="cartao c6 estica"><h2>Dificuldade da IA</h2>${ia && ia.sugerido !== null ? `<p class="troca num">${ia.atual} → <b class="${ia.sugerido === ia.atual ? '' : 'voce'}">${ia.sugerido}</b></p>` : ''}${ia ? `<p>${textoIA} ${seloConfianca(ia.confianca)}</p>` : '<p class="nota">Aparece em sessões contra a IA, depois de algumas voltas limpas suas e dela.</p>'}${p.dificuldade.vale && !p.dificuldade.doJogo ? formDificuldade(p.dificuldade) : ''}
+    ['nivel', 'Seu nível', `<section class="cartao c6 estica"><h2>Dificuldade da IA</h2>${ia && ia.sugerido !== null ? `<p class="troca num">${ia.atual} → <b class="${ia.sugerido === ia.atual ? '' : 'voce'}">${ia.sugerido}</b></p>` : ''}${ia ? `<p>${textoIA} ${seloConfianca(ia.confianca, '', ia.p)}</p>` : '<p class="nota">Aparece em sessões contra a IA, depois de algumas voltas limpas suas e dela.</p>'}${p.dificuldade.vale && !p.dificuldade.doJogo ? formDificuldade(p.dificuldade) : ''}
       ${ia?.previsao.length ? mais('Tempo esperado em cada dificuldade', `<div class="rolagem"><table><thead><tr><th>Dificuldade</th><th class="n">Meio do pelotão</th><th class="n">Você (${tempo(ia.meu)})</th></tr></thead><tbody>${ia.previsao.map((x) => `<tr class="${x.nivel === ia.sugerido ? 'atual' : ''}"><td>${x.nivel}${x.nivel === ia.atual ? ' <span class="nota">hoje</span>' : x.nivel === ia.sugerido ? ' <span class="nota">sugerida</span>' : ''}</td><td class="n">${tempo(x.tempo)}</td><td class="n">${dif(ia.meu - x.tempo, 1)} s</td></tr>`).join('')}</tbody></table></div><p class="nota">Pelo ${esc(ia.medida)}, contra ${ia.carros} carros da IA. Estimativa: cada ponto vale cerca de 0,1% do tempo de volta.</p>`) : ''}</section>
       <section class="cartao c6 estica"><h2>Assistências</h2>${a ? `${a.proximo ? `<p class="nota">Próximo passo</p><p class="troca-p"><b>${esc(a.proximo.nome)}</b>: ${esc(a.proximo.de)} → <b class="voce">${esc(a.proximo.para)}</b></p><p class="nota">${esc(a.proximo.motivo)}</p>${faca(a.pronto ? `Seu ritmo já é regular (±${num(a.constancia / 1000, 2)} s entre voltas): pode dar este passo.` : esc(a.motivoEspera))}` : '<p>Você já corre sem nenhuma ajuda.</p>'}
       <ul class="ajudas">${a.itens.map((i) => `<li class="${i.ligada ? 'ligada' : ''}"><span>${esc(i.nome)}</span><b>${esc(i.atual)}</b></li>`).join('')}</ul>` : '<p class="nota">O jogo ainda não informou as assistências desta sessão.</p>'}</section>`],
-    ['preparo', 'Volta rápida', cartao('c12', 'Preparo da volta rápida', p.preparo ? `<ul class="lista">${itensAvaliados(p.preparo)}</ul>` : `<p>${p.sessao.corrida ? 'Vale para treino, classificação e contrarrelógio. Escolha uma dessas sessões no topo.' : 'Aparece depois de uma volta rápida completa.'}</p>`, p.preparo ? `Como a volta ${p.volta} começou e terminou.` : '')]])}`;
+    ['preparo', 'Volta rápida', cartao('c12', 'Preparo da volta rápida', p.preparo ? `<ul class="lista">${itensAvaliados(p.preparo)}</ul>` : `<p>${p.sessao.corrida ? 'Vale para treino e classificação. Escolha uma dessas sessões no topo.' : p.sessao.tipo === 'Contra o relógio' ? 'Na tomada de tempo não há preparo: pneus e bateria não mudam o tempo.' : 'Aparece depois de uma volta rápida completa.'}</p>`, p.preparo ? `Como a volta ${p.volta} começou e terminou.` : '')]])}`;
   ligarFiltros();
 }
 
 // ---------- Corrida ----------
 /** Um pneu gravado em pedaços vizinhos (a volta de saída do box vem separada) vira um só. */
 const juntar = (l) => l.reduce((r, s) => { const u = r.at(-1); if (u && u.composto === s.composto && (u.ate === u.de || s.ate === s.de)) r[r.length - 1] = { ...u, ate: s.ate, desgaste: s.desgaste ?? u.desgaste }; else r.push(s); return r; }, []);
-const TIPO_VOLTA = { box: 'box', sc: 'safety car', amarela: 'bandeira amarela', largada: 'largada', boa: 'rápida', erro: 'erro', transito: 'trânsito', ritmo: 'lenta' };
+const TIPO_VOLTA = { box: 'box', sc: 'safety car', amarela: 'bandeira amarela', dano: 'carro danificado', largada: 'largada', boa: 'rápida', erro: 'erro', transito: 'trânsito', ritmo: 'lenta' };
 async function telaCorrida(vigente) {
   const c = await api(`corrida?id=${encodeURIComponent(est.id)}`);
   if (!vigente()) return;
@@ -689,21 +787,21 @@ async function telaCorrida(vigente) {
   if (!c.sessao.corrida) { conteudo.innerHTML = cabeca('Esta sessão não é uma corrida', 'Corrida') + vazio('O balanço aparece em corridas', 'Escolha uma corrida na lista de sessões, no topo.'); return; }
   const r = c.resultado, rel = c.relatorio, s1 = (ms) => num(ms / 1000, 1), ganhou = r ? r.grid - r.posicao : 0;
   const uteis = c.voltas.filter((v) => !v.box && !v.sc && !v.largada), pior = rel?.tempo.reduce((m, t) => (t.ms > (m?.ms ?? 0) ? t : m), null);
-  const curva = (x, extra) => `<li><div class="linha"><span><b>${esc(x.nome)}</b> <span class="nota">à ${esc(x.lado)}</span></span><b class="ruim num">${extra}</b></div>${x.causa ? `<p>${esc(x.causa.simples?.oque ?? x.causa.titulo)}</p>${faca(esc(x.causa.simples?.faca ?? x.causa.acao))}` : ''}<div class="chips">${x.vezes ? `<span class="selo alto">${x.vezes} de ${x.voltas} voltas</span>` : ''}${seloConfianca(x.confianca, x.porque)}</div></li>`;
+  const curva = (x, extra) => `<li><div class="linha"><span><b>${esc(x.nome)}</b> <span class="nota">à ${esc(x.lado)}</span></span><b class="ruim num">${extra}</b></div>${x.causa ? `<p>${esc(x.causa.simples?.oque ?? x.causa.titulo)}</p>${faca(esc(x.causa.simples?.faca ?? x.causa.acao))}` : ''}<div class="chips">${x.vezes ? `<span class="selo alto">${x.vezes} de ${x.voltas} voltas</span>` : ''}${seloConfianca(x.confianca, x.porque, x.p)}</div></li>`;
   const limite = rel?.voltas ? Math.max(1500, ...rel.voltas.filter((v) => !['box', 'sc', 'largada'].includes(v.tipo)).map((v) => Math.abs(v.dif))) : 0;
   conteudo.innerHTML = `${abertura({ nome: 'Corrida', frase: r ? `${r.posicao === 1 ? 'Vitória' : `Você terminou em P${r.posicao}`}${pior ? `. Ainda dava para ganhar ${s1(rel.tempo.reduce((s, t) => s + t.ms, 0))} s` : ''}` : 'Corrida em andamento',
     apoio: pior ? `O que mais custou: <b>${esc(pior.nome.toLowerCase())}</b>, ${s1(pior.ms)} s (${esc(pior.texto)}).` : r ? 'Nenhuma perda relevante encontrada.' : 'O balanço completo aparece depois da bandeirada.',
     figura: rel ? `<h2>Para onde foi o seu tempo</h2>${barrasZero(rel.tempo.map((t) => ({ rotulo: t.nome, valor: t.ms, texto: t.ms ? `${s1(t.ms)} s` : 'nada', dica: t.texto })))}` : '',
     numeros: [['Resultado', r ? `P${r.posicao}` : '–', r ? `largou em P${r.grid}${ganhou ? `, ${ganhou > 0 ? 'ganhou' : 'perdeu'} ${Math.abs(ganhou)}` : ''}` : ''], ['Ritmo normal', tempo(c.ritmo), 'o tempo típico das voltas limpas'], ['Melhor volta', tempo(r?.melhorVolta ?? Math.min(...uteis.map((v) => v.tempo), Infinity)).replace('Infinity', '–')], ['Paradas', c.paradas.length, c.paradas.map((p) => `volta ${p.volta}${p.custo ? `, custou ${s1(p.custo)} s` : ''}`).join('<br>')]] })}
     ${partes('corrida', [['resumo', 'Próxima corrida', rel ? cartao('c12', 'O que fazer diferente na próxima', `${rel.proximos.length ? `<ol class="proximos">${rel.proximos.map((p, i) => `<li><span class="ordem">${i + 1}</span><div><h3>${esc(p.titulo)}</h3><p>${esc(p.texto)}</p>${p.aba === 'estrategia' ? '<button type="button" class="link" data-aba="estrategia">Ver a estratégia</button>' : p.aba === 'aprender' ? '<button type="button" class="link" data-aba="aprender">Ver passo a passo</button>' : ''}</div>${p.ganho >= 100 ? `<b class="ganho num">${s1(p.ganho)} s</b>` : '<span></span>'}</li>`).join('')}</ol>` : '<p>Nada grave a corrigir: corrida bem feita.</p>'}
-        ${rel.ia ? `<p class="nota">Dificuldade da IA: você foi ${num(Math.abs(rel.ia.diferenca) / 1000, 2)} s por volta mais ${rel.ia.diferenca > 0 ? 'rápido' : 'lento'} que o meio do pelotão. Tente ${rel.ia.sugerido} (hoje: ${rel.ia.atual}). ${seloConfianca(rel.ia.confianca)}</p>` : ''}`, 'À direita, quanto cada mudança renderia na corrida inteira. Os valores não se somam ao pé da letra.') : cartao('c12', 'O que fazer diferente na próxima', '<p>Aparece com voltas normais suficientes para comparar.</p>')],
+        ${rel.ia ? `<p class="nota">Dificuldade da IA: você foi ${num(Math.abs(rel.ia.diferenca) / 1000, 2)} s por volta mais ${rel.ia.diferenca > 0 ? 'rápido' : 'lento'} que o meio do pelotão. Tente ${rel.ia.sugerido} (hoje: ${rel.ia.atual}). ${seloConfianca(rel.ia.confianca, '', rel.ia.p)}</p>` : ''}`, 'À direita, quanto cada mudança renderia na corrida inteira. Os valores não se somam ao pé da letra.') : cartao('c12', 'O que fazer diferente na próxima', '<p>Aparece com voltas normais suficientes para comparar.</p>')],
     ['voltas', 'Volta a volta', `${rel?.voltas ? `<section class="cartao c12"><h2>Cada volta contra o esperado</h2><p class="nota sub">Para cima, mais lenta do que o normal para aquele pneu e combustível; para baixo, mais rápida. Clique em uma volta para analisar.</p>
-      ${colunasVolta(rel.voltas.map((v) => ({ n: v.numero, valor: v.dif, curto: dif(v.dif, 0), composto: c.voltas.find((x) => x.numero === v.numero)?.composto, classe: ['box', 'sc', 'amarela', 'largada'].includes(v.tipo) ? 'neutra' : v.dif > 400 ? 'ruim' : v.dif < -400 ? 'bom' : 'normal', dica: `Volta ${v.numero}: ${tempo(v.tempo)}, ${dif(v.dif, 1)} s. ${v.motivo}` })), limite, 'Diferença de cada volta para o esperado')}
-      <div class="legenda"><span><i style="background:#eb6263"></i>mais lenta</span><span><i style="background:var(--voce)"></i>mais rápida</span><span><i style="background:var(--controle)"></i>box, largada, safety car ou bandeira amarela</span>${[...new Map(c.voltas.map((v) => [v.composto, v.nomeComposto]))].map(([k, n]) => `<span>${pneu(k, n)}</span>`).join('')}</div>
+      ${colunasVolta(rel.voltas.map((v) => ({ n: v.numero, valor: v.dif, curto: dif(v.dif, 0), composto: c.voltas.find((x) => x.numero === v.numero)?.composto, classe: ['box', 'sc', 'amarela', 'dano', 'largada'].includes(v.tipo) ? 'neutra' : v.dif > 400 ? 'ruim' : v.dif < -400 ? 'bom' : 'normal', dica: `Volta ${v.numero}: ${tempo(v.tempo)}, ${dif(v.dif, 1)} s. ${v.motivo}` })), limite, 'Diferença de cada volta para o esperado')}
+      <div class="legenda"><span><i style="background:#eb6263"></i>mais lenta</span><span><i style="background:var(--voce)"></i>mais rápida</span><span><i style="background:var(--controle)"></i>box, largada, safety car, bandeira amarela ou carro danificado</span>${[...new Map(c.voltas.map((v) => [v.composto, v.nomeComposto]))].map(([k, n]) => `<span>${pneu(k, n)}</span>`).join('')}</div>
       ${mais('Ver em tabela, com o motivo de cada volta', `<div class="rolagem"><table><thead><tr><th>Volta</th><th class="n">Tempo</th><th class="n">Diferença</th><th>Por quê</th></tr></thead><tbody>${rel.voltas.map((v) => `<tr><td>${v.numero}</td><td class="n">${tempo(v.tempo)}</td><td class="n">${dif(v.dif, 1)}</td><td class="livre">${TIPO_VOLTA[v.tipo] ? `<span class="etiqueta">${TIPO_VOLTA[v.tipo]}</span> ` : ''}${esc(v.motivo)}</td></tr>`).join('')}</tbody></table></div>`)}</section>` : ''}
       <section class="cartao c12"><h2>Tempo de volta</h2><p class="nota sub">Sem a largada, o box e o safety car. A cor do ponto é o pneu.</p><div class="graficos" id="gTempos" tabindex="0" aria-label="Tempo por volta. Use as setas."></div></section>`],
-    ['curvas', 'Curvas', rel && `<section class="cartao c6 estica"><h2>Erros que se repetem</h2><p class="nota sub">É aqui que treinar rende. O tempo é a soma da corrida, já sem contar pneu gasto.</p><ul class="lista">${rel.constantes.slice(0, 4).map((x) => curva(x, `${dif(x.total, 1)} s`)).join('') || '<li>Nenhuma curva com perda constante.</li>'}</ul>
-      ${rel.irregulares.length ? mais('Curvas ainda sem certeza', `<p class="nota">Aqui você perde tempo, mas ele muda tanto de volta para volta que pode ser acaso: ${rel.irregulares.map((x) => `${esc(x.nome)} (${dif(x.perda, 2)} s, ±${num(x.variacao / 1000, 2)})`).join(', ')}.</p>`) : ''}</section>
+    ['curvas', 'Curvas', rel && `${rel.dados?.suficiente === false ? `<div class="c12">${avisoDados(rel.dados)}</div>` : ''}<section class="cartao c6 estica"><h2>Erros que se repetem</h2><p class="nota sub">É aqui que treinar rende. O tempo é a soma da corrida, já sem contar pneu gasto.</p><ul class="lista">${rel.constantes.slice(0, 4).map((x) => curva(x, `${dif(x.total, 1)} s`)).join('') || '<li>Nenhuma curva com perda constante.</li>'}</ul>
+      ${rel.irregulares.length ? mais('Curvas ainda sem certeza', `<p class="nota">Aqui você perde tempo, mas ele muda tanto de volta para volta que pode ser acaso: ${rel.irregulares.map((x) => `${esc(x.nome)} (${dif(x.perda, 2)} s, ±${num(x.variacao / 1000, 2)}, ${textoP(x.p)})`).join(', ')}.</p>`) : ''}</section>
       <div class="c6 pilha">${rel.contraRecorde ? cartao('', 'Onde você já foi mais rápido', `<ul class="lista">${rel.contraRecorde.curvas.map((x) => curva({ ...x, vezes: 0 }, `${dif(x.perda, 2)} s`)).join('')}</ul>`, `Por volta, contra o ${esc(rel.contraRecorde.nome)}. O acerto também pode ter mudado.`) : ''}
       ${cartao('', 'Deslizes', barrasZero(rel.pontuais.slice(0, 6).map((p) => ({ rotulo: `Volta ${p.volta}, ${p.nome}`, valor: p.perda, texto: `${dif(p.perda, 1)} s`, dica: p.titulo ?? '' }))) || '<p>Nenhum erro isolado.</p>', 'Aconteceram uma vez. Não mude o jeito de fazer a curva por causa deles.')}</div>`],
     ['pneus', 'Pneus e paradas', `${rel ? cartaoSuaEstrategia(rel) : ''}${cartaoGasto(c.pneus)}`],
@@ -744,7 +842,7 @@ function cartaoGasto(lista) {
   return lista.map((a) => {
     const outros = a.rivais ? a.taxa / a.rivais.taxa - 1 : null, max = Math.max(...a.rodas);
     const roda = (i, nome) => `<div class="roda-dado ${i === a.pior ? 'pior' : ''}"><span class="nota">${nome}</span><b>${num(a.rodas[i], 1)}%</b>${medidor((a.rodas[i] / max) * 100, i === a.pior ? 'critico' : '')}</div>`;
-    return `<section class="cartao c12"><div class="linha"><h2>${esc(a.nomePneu)}: o ${esc(a.roda)} é o que mais sofre</h2>${seloConfianca(a.confianca, `${a.voltas} voltas analisadas`)}</div>
+    return `<section class="cartao c12"><div class="linha"><h2>${esc(a.nomePneu)}: o ${esc(a.roda)} é o que mais sofre</h2>${seloConfianca(a.confianca, `${a.voltas} voltas analisadas`, a.medido ? undefined : a.p)}</div>
       <div class="gasto"><div><p class="nota">Quanto cada pneu gasta por volta</p><div class="carro-vivo"><div>${roda(2, 'Diant. esq.')}${roda(0, 'Tras. esq.')}</div>${desenhoCarro((k) => (k === a.pior ? 'critico' : ''), (k) => (typeof k === 'number' ? `${num(a.rodas[k], 1)}% por volta` : ''))}<div>${roda(3, 'Diant. dir.')}${roda(1, 'Tras. dir.')}</div></div>
       ${outros === null ? '' : `<p>Os outros carros gastam ${num(a.rivais.taxa, 1)}%${Math.abs(outros) < 0.05 ? ', igual a você' : `: você gasta <b class="${outros > 0 ? 'ruim' : 'bom'}">${Math.round(Math.abs(outros) * 100)}% ${outros > 0 ? 'mais' : 'menos'}</b>`}.</p>`}</div>
       <div><p class="nota">Curvas que mais gastam</p><ol class="lista">${a.curvas.map((c) => `<li><div class="linha"><b>${esc(c.nome)} <span class="nota">à ${esc(c.lado)}</span></b><b class="num">${c.parte}% do gasto</b></div>${medidor((c.parte / a.curvas[0].parte) * 100)}<p>${esc(c.causa)}</p>${faca(`${esc(c.faca)}.${c.economia >= 2 ? ' Forçar mais aqui não deu tempo.' : ''}`)}</li>`).join('')}</ol></div></div>
@@ -1092,6 +1190,7 @@ function ligarFluxo() {
     if (est.aba === 'vivo') pintarEngenheiro();
     else if (est.id === sessaoId && !est.volta && !est.curva && est.aba !== 'conexao') desenhar();
   });
+  ouvir('fantasma', () => { if (est.aba === 'tomada') desenhar(); });
   ouvir('fim', async ({ id }) => { await carregarSessoes(); if (est.id === id && ['corrida', 'rivais', 'estrategia'].includes(est.aba)) desenhar(); });
   fluxo.onerror = () => { est.conexao = null; pintarConexao(); };
 }

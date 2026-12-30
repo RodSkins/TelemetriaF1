@@ -150,6 +150,10 @@ function criarPacotes(formato) {
     'compostoReal:u8', 'compostoVisual:u8', 'desgaste:u8', 'disponivel:u8', 'sessaoRecomendada:u8',
     'vidaRestante:u8', 'vidaUtil:u8', 'deltaMs:i16', 'montado:u8',
   );
+  const contraRelogio = estrutura(
+    'carro:u8', `equipe:${de2026 ? 'u16' : 'u8'}`, 'tempo:u32', 's1:u32', 's2:u32', 's3:u32',
+    'tracao:u8', 'cambio:u8', 'abs:u8', 'igual:u8', 'acertoProprio:u8', 'valida:u8',
+  );
   const telemetria2 = estrutura(
     'aeroModo:u8', 'aeroDisponivel:u8', 'aeroDistancia:u16', 'ultrapassagemDisponivel:u8', 'ultrapassagemAtiva:u8',
     'ultrapassagemDistancia:u16', 'regras2026:u8', 'contramao:u8',
@@ -190,6 +194,7 @@ function criarPacotes(formato) {
       ['voltas', voltaHist, 100], 'stints:u8*24',
     ),
     [ID.jogosPneus]: estrutura('carro:u8', ['jogos', jogoPneu, 20], 'montado:u8'),
+    [ID.contraRelogio]: estrutura(['conjuntos', contraRelogio, 3]), // melhor da sessão, seu recorde, rival
     [ID.movimentoEx]: estrutura(
       'suspPos:f32*4', 'suspVel:f32*4', 'suspAcel:f32*4', 'velRoda:f32*4', 'deslizamento:f32*4', 'anguloDeriva:f32*4',
       'forcaLat:f32*4', 'forcaLon:f32*4', 'alturaCG:f32', 'velLocal:f32*3', 'velAngular:f32*3', 'acelAngular:f32*3',

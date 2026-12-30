@@ -2,6 +2,7 @@
 import { nomeComposto } from '../constantes.js';
 import { DESGASTE_CRITICO, custoDoPlano, medirDesgaste, planejar, tempoDoDesgaste } from './estrategia.js';
 import { MS_COMBUSTIVEL } from './aprendizado.js';
+import { carroInteiro, danoQuePesa } from './danos.js';
 import { mediana, seg } from './util.js';
 
 const NORMAL = 400; // ms: até aqui a volta está dentro do esperado
@@ -18,7 +19,7 @@ export function stintsDaCorrida(voltas) {
     else stints.push({ de: v.numero, ate: v.numero, composto: v.composto, nome: nomeComposto(v.composto), idade: v.idadePneu ?? 0, voltas: [v] });
   }
   return stints.map(({ idade, voltas: vs, ...x }) => {
-    const limpas = vs.filter((v) => v.completa && !v.box && !v.sc && !v.largada);
+    const limpas = carroInteiro(vs.filter((v) => v.completa && !v.box && !v.sc && !v.largada));
     const gastos = vs.filter((v) => !(v.box && v.numero === x.ate)).map((v) => maior(v.desgasteFim)).filter((d) => d !== null);
     const parou = x.ate !== voltas.at(-1).numero && gastos.length, taxa = medirDesgaste(vs)[x.composto] ?? 0;
     return { ...x, desgaste: gastos.length ? Math.min(100, Math.round(Math.max(...gastos) + (parou ? taxa : 0))) : null, taxa, ritmo: limpas.length ? Math.round(mediana(limpas.map((v) => v.tempo))) : null };
@@ -32,8 +33,8 @@ export function explicarVoltas({ voltas, eventos, curvas, stints }) {
   const fundo = (v) => v.tempo - tempoDoDesgaste(maior(v.desgasteFim) ?? 0) + MS_COMBUSTIVEL * v.numero;
   const todas = voltas.filter(limpa);
   if (todas.length < 3) return null;
-  const geral = mediana(todas.map(fundo));
-  const porPneu = new Map(stints.map((s) => { const l = voltas.filter((v) => v.numero >= s.de && v.numero <= s.ate && limpa(v)); return [s.composto, l.length >= 3 ? mediana(l.map(fundo)) : geral]; }));
+  const base = carroInteiro(todas, 2), geral = mediana(base.map(fundo));
+  const porPneu = new Map(stints.map((s) => { const l = base.filter((v) => v.numero >= s.de && v.numero <= s.ate); return [s.composto, l.length >= 3 ? mediana(l.map(fundo)) : geral]; }));
   return voltas.map((v, i) => {
     const pneu = v.box ? 0 : tempoDoDesgaste(maior(v.desgasteFim) ?? 0);
     const dif = Math.round(v.tempo - (porPneu.get(v.composto) + pneu - MS_COMBUSTIVEL * v.numero));
@@ -49,6 +50,8 @@ export function explicarVoltas({ voltas, eventos, curvas, stints }) {
     if (v.sc) return set('sc', 'Safety car');
     if (v.largada) return set('largada', 'Largada, com o pelotão junto');
     if (dif < -NORMAL) return set('boa', 'Mais rápida que o seu normal');
+    const dano = danoQuePesa(v.danos);
+    if (dano && dif > NORMAL) return set('dano', `${dano.nome[0].toUpperCase()}${dano.nome.slice(1)} com ${dano.pct}% de dano${danoQuePesa(voltas[i - 1]?.danos) ? '' : ', a partir desta volta'}`);
     if (fora) return set('erro', `Saiu da pista na ${fora.nome}`);
     if (dif <= NORMAL) return r;
     if (v.amarelas?.length && !(aqui[0]?.perda >= dif / 2)) return set('amarela', 'Bandeira amarela na pista');
@@ -95,7 +98,7 @@ export function avaliarEstrategia({ sessao: s, stints, perdaBox, exigeDois, desg
 /** Seu ritmo contra o dos carros que terminaram perto, volta contra volta, sem box nem largada. */
 export function compararRitmo(s) {
   const serve = (v) => v.completa && !v.box && !v.sc;
-  const minhas = new Map(s.voltas.filter((v) => serve(v) && !v.largada).map((v) => [v.numero, v.tempo]));
+  const minhas = new Map(carroInteiro(s.voltas.filter((v) => serve(v) && !v.largada), 3).map((v) => [v.numero, v.tempo]));
   return Object.values(s.rivais ?? {}).map((r) => {
     const difs = r.voltas.filter((v) => v.n > 1 && serve(v) && minhas.has(v.n)).map((v) => minhas.get(v.n) - v.tempo);
     return { nome: r.nome, pos: r.voltas.at(-1)?.pos ?? 99, dif: difs.length >= 3 ? Math.round(mediana(difs)) : null, voltas: difs.length };
@@ -108,9 +111,9 @@ export function relatorioCorrida({ sessao: s, curvas, contraRival, contraRecorde
   const voltas = explicarVoltas({ voltas: s.voltas, eventos: s.eventos, curvas, stints });
   const estrategia = avaliarEstrategia({ sessao: s, stints, perdaBox, exigeDois, desgasteAnterior, ritmoPneu });
   const constantes = (curvas ?? []).filter((c) => c.constante && c.perda >= 40 && c.causa && c.confianca !== 'baixa')
-    .map((c) => ({ n: c.n, nome: c.nome, lado: c.lado, perda: c.perda, total: c.perda * c.voltas, vezes: c.repetiu, voltas: c.voltas, causa: c.causa, confianca: c.confianca, porque: c.porque }));
+    .map((c) => ({ n: c.n, nome: c.nome, lado: c.lado, perda: c.perda, total: c.perda * c.voltas, vezes: c.repetiu, voltas: c.voltas, causa: c.causa, confianca: c.confianca, p: c.p, porque: c.porque }));
   // Perde tempo, mas oscila tanto que não dá para chamar de vício.
-  const irregulares = (curvas ?? []).filter((c) => c.perda >= 40 && c.voltas >= 3 && c.confianca === 'baixa').slice(0, 3).map((c) => ({ n: c.n, nome: c.nome, perda: c.perda, variacao: c.variacao }));
+  const irregulares = (curvas ?? []).filter((c) => c.perda >= 40 && c.voltas >= 3 && c.confianca === 'baixa').slice(0, 3).map((c) => ({ n: c.n, nome: c.nome, perda: c.perda, variacao: c.variacao, p: c.p }));
   const pontuais = (curvas ?? []).flatMap((c) => c.pontuais.map((p) => ({ ...p, n: c.n, nome: c.nome }))).sort((a, b) => b.perda - a.perda);
   // Voltar à pista depois de sair custa tempo na curva seguinte: é o mesmo erro, contado uma vez.
   for (const p of pontuais.filter((x) => x.codigo === 'recuperando')) {

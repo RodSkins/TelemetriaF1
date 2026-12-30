@@ -104,7 +104,7 @@ const PERDA_BOX = 21; // s
  * @param enviar (buffer) => void | Promise
  * @param velocidade múltiplo do tempo real; 0 = o mais rápido possível
  */
-export async function simular({ enviar, formato = 2026, voltas = 12, hz = 60, velocidade = 0, tipo = 15, semente = 7, sinal, paradaNaVolta = 7, aoAndar, online = false, realista = false }) {
+export async function simular({ enviar, formato = 2026, voltas = 12, hz = 60, velocidade = 0, tipo = 15, semente = 7, sinal, paradaNaVolta = 7, aoAndar, online = false, realista = false, fantasmas = null, auxiliosNaVolta = () => ({}) }) {
   let estado = semente;
   const acaso = () => { estado = (estado * 16807) % 2147483647; return estado / 2147483647 - 0.5; };
   const { comprimento, n, x, z, k } = TRACADO;
@@ -164,6 +164,12 @@ export async function simular({ enviar, formato = 2026, voltas = 12, hz = 60, ve
     return { l: l + 1, u, i: a, f, dt, noBox: u.box && a >= n - 62, d: (a + f) * DS };
   };
 
+  // Tomada de tempo: o seu recorde (carro 1) e o rival (carro 2) refazem a mesma volta sempre que você começa outra.
+  const situacaoFantasma = (c, eu) => {
+    const u = carros[c].voltas[0], mov = Math.min(eu.dt, u.tempo - 1e-6);
+    const i = Math.min(n - 1, u.t.findLastIndex((t) => t <= mov));
+    return { l: 1, u, i, f: 0, dt: eu.dt, noBox: false, d: Math.min(comprimento, (i + (mov - u.t[i]) / (u.t[i + 1] - u.t[i])) * DS) };
+  };
   const setores = [Math.round(n / 3), Math.round((2 * n) / 3)];
   const duracao = Math.max(...carros.map((c) => c.fim)) + 2;
   const inicioReal = performance.now();
@@ -178,6 +184,7 @@ export async function simular({ enviar, formato = 2026, voltas = 12, hz = 60, ve
     // Como no jogo: os adversários só mudam ~2 vezes por segundo.
     const parado = realista && quadro % Math.round(hz / 2) !== 1;
     const sit = carros.map((c, i) => (i && parado ? anterior[i] : situacao(c, T)));
+    if (fantasmas) for (const c of [1, 2]) sit[c] = situacaoFantasma(c, sit[0]);
     anterior = sit;
     const total = sit.map((s, c) => (s.fim ? voltas * comprimento + (duracao - carros[c].fim) : (s.l - 1) * comprimento + s.d));
     const ordem = [...total.keys()].sort((a, b) => total[b] - total[a]);
@@ -186,14 +193,18 @@ export async function simular({ enviar, formato = 2026, voltas = 12, hz = 60, ve
       await mandar(ID.sessao, {
         online: online ? 1 : 0, precisaoPrevisao: 1, clima: 0, tempPista: 38, tempAr: 26, totalVoltas: corrida ? voltas : 0, comprimento, tipo, pista: 100, formula: formato === 2026 ? 13 : 0,
         numPrevisoes: 1, previsoes: [{ tipoSessao: tipo, minutos: online ? 4 : 10, clima: 3, chuva: 55 }], duracaoTipo: 4, dificuldadeIA: 70,
-        assistencias: [0, 0, 1, 0, 0, 0, 1, 2, 0], // câmbio e bateria manuais, asa automática, linha completa
+        assistencias: [0, 0, auxiliosNaVolta(eu.l).cambio ?? 1, 0, 0, 0, 1, 2, 0], // câmbio e bateria manuais, asa automática, linha completa
         janelaIdeal: corrida ? 7 : 0, janelaLimite: corrida ? 9 : 0, posicaoRetorno: 6,
       }, T);
       await mandar(ID.acertos, { carros: [acerto] }, T);
       await mandar(ID.participantes, { ativos: carros.length, carros: carros.map((c, i) => online
         // Online: uns mostram o nome e abrem a telemetria, outros não.
         ? { nome: i % 3 === 1 ? 'Player' : c.nome, ia: 0, numero: i + 1, mostraNome: i % 3 === 1 ? 0 : 1, telemetriaPublica: i % 2 }
-        : { nome: c.nome, ia: i ? 1 : 0, numero: i + 1 }) }, T);
+        : { nome: fantasmas && i === 2 ? fantasmas.rival : c.nome, ia: i ? 1 : 0, numero: i + 1 }) }, T);
+      if (fantasmas) {
+        const conjunto = (carro) => { const u = carros[carro].voltas[0], ms = (x) => Math.round(x * 1000), [a, b] = setores.map((k) => ms(u.t[k])); return { carro, tempo: ms(u.tempo), s1: a, s2: b - a, s3: ms(u.tempo) - b, tracao: 0, cambio: 0, abs: 1, valida: 1 }; };
+        await mandar(ID.contraRelogio, { conjuntos: [{ carro: 0 }, conjunto(1), conjunto(2)] }, T);
+      }
       await mandar(ID.jogosPneus, { carro: 0, jogos: [
         { compostoReal: 18, compostoVisual: 17, desgaste: 20, disponivel: 1, vidaRestante: 5, vidaUtil: 8, montado: 1 },
         { compostoReal: 17, compostoVisual: 16, disponivel: 1, vidaRestante: 5, vidaUtil: 5, deltaMs: -500 },
@@ -223,7 +234,7 @@ export async function simular({ enviar, formato = 2026, voltas = 12, hz = 60, ve
           frenteMs: frente, avisosCorte: saiu ? 1 : 0, penalidades: c === 0 && puniu ? 5 : 0,
           velMaxRadar: carros[c].vMax * 3.6 - (c ? 0 : 9), invalida: s.u.foraEm && s.i > s.u.foraEm ? 1 : 0,
         };
-      }), indicePB: 255, indiceRival: 255,
+      }), indicePB: fantasmas ? 1 : 255, indiceRival: fantasmas ? 2 : 255,
     }, T);
     await mandar(ID.telemetria, {
       carros: sit.map(({ i, u, noBox, l, dt }, c) => ({
@@ -235,7 +246,7 @@ export async function simular({ enviar, formato = 2026, voltas = 12, hz = 60, ve
     }, T);
     await mandar(ID.status, {
       carros: sit.map((s, c) => (oculto(c) ? { compostoVisual: s.u.pneu, idadePneu: s.u.idade } : {
-        controleTracao: 2, abs: 1, combustivel: 30 - ((s.l - 1 + s.i / n) * 28) / voltas, voltasCombustivel: 1.1, compostoReal: 18, compostoVisual: s.u.pneu, idadePneu: s.u.idade,
+        controleTracao: 2, abs: 1, ...(c === 0 ? auxiliosNaVolta(s.l) : {}), combustivel: 30 - ((s.l - 1 + s.i / n) * 28) / voltas, voltasCombustivel: 1.1, compostoReal: 18, compostoVisual: s.u.pneu, idadePneu: s.u.idade,
         ersEnergia: (2.4 + 1.2 * Math.sin((s.i / n) * 6.28)) * 1e6, ersModo: 1, rpmMax: 13000,
       })),
     }, T);

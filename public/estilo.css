@@ -205,6 +205,7 @@ i.hoje, i.teste { width: 16px; height: 16px; border-radius: 50%; display: inline
 .troca { font-size: 44px; font-weight: 600; line-height: 1.2; } .troca-p { font-size: 20px; } .ajudas { list-style: none; padding: 0; margin-top: var(--e4); display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 var(--e5); } .ajudas li { display: flex; justify-content: space-between; gap: var(--e3); padding: 6px 0; border-top: 1px solid var(--linha); font-size: 15px; } .ajudas b { font-weight: 400; color: var(--texto-2); } .ajudas .ligada b { color: var(--voce-texto); font-weight: 600; }
 .gasto { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--e6); }
 .linha-form { display: flex; flex-wrap: wrap; gap: var(--e2); align-items: end; margin-top: var(--e3); } .linha-form input { width: 120px; } .pergunta { display: flex; flex-wrap: wrap; gap: var(--e3) var(--e5); justify-content: space-between; align-items: center; margin-bottom: var(--e3); }
+.numerada { counter-reset: passo; } .numerada li { counter-increment: passo; } .numerada li::before { content: counter(passo) ". "; font-weight: 600; } .linha-form input[size] { width: 92px; }
 
 /* Corrida, rivais, estratégia, conexão */
 .proximos { list-style: none; padding: 0; } .proximos li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--e1) var(--e3); padding: var(--e4) 0; border-top: 1px solid var(--linha); } .proximos li:first-child { border-top: 0; } .proximos h3 { font: 600 20px/1.35 var(--num); } .proximos p { max-width: 75ch; color: var(--texto-2); } .ganho { font-size: 26px; color: var(--bom-texto); }
@@ -270,3 +271,5 @@ i.hoje, i.teste { width: 16px; height: 16px; border-radius: 50%; display: inline
 .tempo-corrida { list-style: none; max-height: 640px; overflow-y: auto; }
 .tempo-corrida .outro { color: var(--texto-2, inherit); }
 .tempo-corrida.meus .outro { display: none; }
+.em-treino { margin-bottom: var(--e4); border: 1px solid var(--voce); }
+.principal { background: var(--voce-fundo); border-color: var(--voce); color: var(--voce-texto); font-weight: 600; }

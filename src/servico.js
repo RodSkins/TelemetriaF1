@@ -4,10 +4,13 @@ import { compararVoltas, habitos, medirCurva, naAmarela, prioridades, resumoRadi
 import { CAMPOS, acertoBase, acertoParaAuxilios, chaveAcerto, compararAcertos, sugerirAcerto, testeAB } from './analise/acerto.js';
 import { ajustarAosRivais, alertasClima, calcularCombustivel, custoTrafego, desgastePorVolta, fraseRetorno, janelaDeParada, opcoesDeParada, planoClima, preverRetorno, undercut, medirDegradacao, medirDesgaste, medirPerdaBox, planejar, planejarComMudanca, posicaoAposParada, regraDoisCompostos } from './analise/estrategia.js';
 import { aprender, ritmoDosPneus } from './analise/aprendizado.js';
-import { comConfianca, porAmostras, provas } from './analise/confianca.js';
+import { comConfianca, corrigir, provas } from './analise/confianca.js';
 import { analisarCorrida, analisarLargada } from './analise/corrida.js';
 import { relatorioCorrida } from './analise/posCorrida.js';
+import { danoQuePesa } from './analise/danos.js';
 import { analisarDesgaste, dicaDePneu } from './analise/desgaste.js';
+import { ANTES_MAXIMO, ANTES_MINIMO, VOLTAS_TREINO, avaliarTreino, falaTreino, naCurva, tempoTipico, textoTreino, voltasBastam } from './analise/treino.js';
+import { NOME_GRUPO, auxiliosDa, chaveAuxilios, efeitoDosAuxilios, ehAmigo, grupoDaSessao, listaAuxilios, montarPlacar } from './analise/tomada.js';
 import { analisarTecnica } from './analise/tecnica.js';
 import { assistencias, constancia, dificuldadeDe, nivelIA, preparoVolta } from './analise/piloto.js';
 import { Engenheiro, relatorio } from './analise/engenheiro.js';
@@ -17,7 +20,7 @@ import { CLIMAS, PISTAS, SESSOES, ehCorrida, ehPneuDeChuva, nomeComposto, nomePi
 import { limitar, media, mediana } from './analise/util.js';
 import { ultimaVoltaQueFalta, voltaCompleta } from './gravador.js';
 
-const MAX_VOLTAS_ANALISE = 12;
+const MAX_VOLTAS_ANALISE = 20;
 
 export class Servico {
   constructor(arm, gravador) {
@@ -36,6 +39,16 @@ export class Servico {
       this.energiaCache = null;
     });
     gravador.on('retorno', () => { this.refAoVivo = null; });
+    gravador.on('fantasma', ({ sessao, fantasma }) => this.#anotarFantasma(sessao, fantasma));
+    gravador.on('voltaFantasma', ({ sessao, amostras }) => {
+      const b = arm.lerFantasmas(), f = b.voltas.find((x) => x.id === sessao.fantasmaId);
+      this.cache.delete(`${sessao.id}/rival`);
+      this.refAoVivo = null;
+      if (!f) return;
+      arm.salvarVoltaFantasma(f.id, amostras);
+      f.temVolta = true;
+      arm.salvarFantasmas(b);
+    });
     gravador.on('sessao', (s) => {
       this.refAoVivo = null; this.ultimoDebrief = null;
       // A dificuldade costuma ser a mesma de uma corrida para a outra: vale a última informada.
@@ -86,7 +99,7 @@ export class Servico {
     const lista = this.arm.listarSessoes().filter((s) => s.pista !== undefined && !(agora && s.id === viva.id));
     if (agora) lista.unshift(viva);
     return lista.map((s) => {
-      const limpas = s.voltas.filter((v) => this.limpa(v));
+      const limpas = s.voltas.filter((v) => this.valeTempo(v));
       return {
         id: s.id, inicio: s.inicio, pista: s.nomePista, tipo: SESSOES[s.tipo] ?? 'Sessão', corrida: ehCorrida(s.tipo), voltas: s.voltas.length,
         melhor: limpas.length ? Math.min(...limpas.map((v) => v.tempo)) : null, posicao: s.resultado?.posicao ?? null, online: Boolean(s.online), tamanho: this.arm.tamanho(s.id), aoVivo: agora && s.id === viva.id,
@@ -106,7 +119,11 @@ export class Servico {
     this.refAoVivo = this.energiaCache = null;
   }
 
-  limpa(v) { return v.completa && v.valida && !v.box && !v.garagem && !v.sc && !v.largada; }
+  /** O tempo conta como melhor volta. */
+  valeTempo(v) { return v.completa && v.valida && !v.box && !v.garagem && !v.sc && !v.largada; }
+
+  /** Além disso, a volta mede a pilotagem: com o carro quebrado, a perda é do carro; com auxílio trocado no meio, ela não representa nenhum dos dois jeitos. */
+  limpa(v) { return this.valeTempo(v) && !danoQuePesa(v.danos) && !v.auxiliosMudaram; }
 
   grade(sessao, nome) {
     const chave = `${sessao.id}/${nome}`;
@@ -114,7 +131,7 @@ export class Servico {
     const amostras = this.arm.lerVolta(sessao.id, nome);
     if (!amostras || !voltaCompleta(amostras.d, sessao.comprimento)) return null;
     const carro = /^carro(\d+)$/.exec(nome);
-    const tempo = carro ? sessao.rivais?.[carro[1]]?.melhor?.tempo : nome === 'rival' ? sessao.rivalMelhor?.tempo : sessao.vizinhos?.[nome]?.tempo ?? sessao.voltas.find((v) => v.numero === Number(nome))?.tempo;
+    const tempo = carro ? sessao.rivais?.[carro[1]]?.melhor?.tempo : nome === 'rival' ? sessao.rivalMelhor?.tempo : nome === 'recorde' ? sessao.recordeVolta?.tempo : sessao.vizinhos?.[nome]?.tempo ?? sessao.voltas.find((v) => v.numero === Number(nome))?.tempo;
     const g = reamostrar(amostras, sessao.comprimento, tempo);
     g.cambioAutomatico = sessao.assistencias?.cambio === 3;
     this.cache.set(chave, g);
@@ -152,12 +169,12 @@ export class Servico {
   recalcularCurvas(pista) { this.arm.apagarPista(pista); }
 
   /** Sua melhor volta nesta pista em todas as sessões, com o mesmo tipo de carro e de piso. `outras` deixa de fora a própria sessão. */
-  melhorHistorica(sessao, molhado, outras = false) {
+  melhorHistorica(sessao, molhado, outras = false, serve = () => true) {
     let melhor = null;
     for (const s of this.arm.listarSessoes()) {
       if (s.pista !== sessao.pista || s.formula !== sessao.formula || (outras && s.id === sessao.id)) continue;
       for (const v of s.voltas) {
-        if (this.limpa(v) && ehPneuDeChuva(v.composto) === molhado && (!melhor || v.tempo < melhor.volta.tempo)) melhor = { sessao: s, volta: v };
+        if (this.valeTempo(v) && ehPneuDeChuva(v.composto) === molhado && serve(s, v) && (!melhor || v.tempo < melhor.volta.tempo)) melhor = { sessao: s, volta: v };
       }
     }
     return melhor;
@@ -171,7 +188,7 @@ export class Servico {
     const molhado = ehPneuDeChuva(volta.composto);
     const rival = () => {
       const g = sessao.rivalMelhor && this.grade(sessao, 'rival');
-      return g && { tipo: 'rival', nome: `${sessao.rivalMelhor.nome} (volta ${sessao.rivalMelhor.volta})`, tempo: sessao.rivalMelhor.tempo, grade: g };
+      return g && { tipo: 'rival', nome: sessao.contraRelogio ? sessao.rivalMelhor.nome : `${sessao.rivalMelhor.nome} (volta ${sessao.rivalMelhor.volta})`, tempo: sessao.rivalMelhor.tempo, grade: g };
     };
     const historica = () => {
       const h = this.melhorHistorica(sessao, molhado);
@@ -195,6 +212,10 @@ export class Servico {
       const g = viz && this.grade(sessao, tipo);
       return g && { tipo, nome: `${viz.nome}, ${tipo === 'frente' ? 'à sua frente' : 'atrás de você'} (volta ${viz.volta})`, tempo: viz.tempo, grade: g };
     }
+    if (/^fantasma\d+$/.test(tipo)) {
+      const f = this.arm.lerFantasmas().voltas.find((x) => x.id === Number(tipo.slice(8)) && x.pista === sessao.pista && x.formula === sessao.formula), g = f && this.#gradeFantasma(f, sessao.comprimento);
+      return g && { tipo, nome: `${f.nome ?? 'Rival'} (tomada de tempo)`, tempo: f.tempo, grade: g };
+    }
     if (/^carro\d+$/.test(tipo)) {
       const r = sessao.rivais?.[tipo.slice(5)], g = r?.melhor && this.grade(sessao, tipo);
       return g && { tipo, nome: `${r.nome} (volta ${r.melhor.volta})`, tempo: r.melhor.tempo, grade: g };
@@ -211,16 +232,25 @@ export class Servico {
 
   /** O que as suas voltas mostram contra o seu recorde de outro dia e contra o adversário mais rápido. */
   #evidencias(s, mapa, voltas) {
-    const contra = (nome, grade) => {
-      if (!grade || voltas.length < 3) return null;
+    if (voltas.length < 3) return { recorde: null, rival: null };
+    // `outras` = mais voltas do mesmo lado da referência: um grupo contra outro prova muito mais que uma volta só.
+    const contra = (nome, grade, outras) => {
+      if (!grade) return null;
       const comps = voltas.map((v) => compararVoltas(this.grade(s, v.numero), grade, mapa, undefined, v));
-      return { nome, comps, provas: provas(comps, mapa.curvas.map((c) => tempoTrecho(grade, c))) };
+      const deles = outras.filter((x) => x.grade).map((x) => compararVoltas(x.grade, grade, mapa, undefined, x.volta));
+      return { nome, comps, grupo: deles.length >= 3, provas: provas(comps, mapa.curvas.map((c) => tempoTrecho(grade, c)), deles) };
     };
-    const h = voltas.length ? this.melhorHistorica(s, ehPneuDeChuva(voltas.at(-1).composto), true) : null;
-    return {
-      recorde: contra(h && `seu recorde de ${new Date(h.sessao.inicio).toLocaleDateString('pt-BR')}`, h && this.grade(h.sessao, h.volta.numero)),
-      rival: contra(s.rivalMelhor?.nome, s.rivalMelhor && this.grade(s, 'rival')),
+    // Com outros auxílios o carro se comporta diferente: não serve de prova. Entre as que servem, a do mesmo tipo de sessão vale mais.
+    const molhado = ehPneuDeChuva(voltas.at(-1).composto), aux = chaveAuxilios(auxiliosDa(s, voltas.at(-1))), iguais = (x, v) => chaveAuxilios(auxiliosDa(x, v)) === aux;
+    const h = this.melhorHistorica(s, molhado, true, (x, v) => grupoDaSessao(x) === grupoDaSessao(s) && iguais(x, v)) ?? this.melhorHistorica(s, molhado, true, iguais), dia = h && new Date(h.sessao.inicio).toLocaleDateString('pt-BR');
+    const doDia = h ? this.voltasLimpas(h.sessao, molhado).filter((v) => iguais(h.sessao, v)).slice(-20).map((v) => ({ grade: this.grade(h.sessao, v.numero), volta: v })) : [];
+    const carros = Object.entries(s.rivais ?? {}).filter(([, r]) => r.melhor).map(([i]) => ({ grade: this.grade(s, `carro${i}`) }));
+    const r = {
+      recorde: contra(doDia.length >= 3 ? `dia do seu recorde (${dia})` : `seu recorde de ${dia}`, h && this.grade(h.sessao, h.volta.numero), doDia),
+      rival: contra(carros.length >= 3 ? 'Os outros pilotos, em geral' : s.rivalMelhor?.nome, s.rivalMelhor && this.grade(s, 'rival'), carros),
     };
+    corrigir(r.recorde?.provas, r.rival?.provas);
+    return r;
   }
 
   /** Números medidos nas corridas guardadas desta pista, com o mesmo tipo de carro: pneu e trânsito mudam muito de uma pista para outra. */
@@ -239,9 +269,9 @@ export class Servico {
     const s = this.sessao(id);
     if (!s) return null;
     const mapa = this.mapa(s);
-    const base = { sessao: resumoSessao(s), voltas: s.voltas.map((v) => ({ ...v, nomeComposto: nomeComposto(v.composto), limpa: this.limpa(v) })) };
+    const base = { sessao: resumoSessao(s), voltas: s.voltas.map((v) => ({ ...v, nomeComposto: nomeComposto(v.composto), limpa: this.limpa(v), valeTempo: this.valeTempo(v), dano: danoQuePesa(v.danos) })) };
     const comparaveis = s.voltas.filter((v) => v.completa);
-    if (!mapa || !comparaveis.length) return { ...base, vazio: 'Complete uma volta inteira sem passar pelo box para liberar a análise.' };
+    if (!mapa || !comparaveis.length) return { ...base, dados: voltasBastam(0, [], true), vazio: 'Complete uma volta inteira sem passar pelo box para liberar a análise.' };
 
     const limpas = comparaveis.filter((v) => this.limpa(v));
     const volta = comparaveis.find((v) => v.numero === Number(numero)) ?? (limpas.length ? limpas : comparaveis).reduce((a, b) => (b.tempo < a.tempo ? b : a));
@@ -250,49 +280,228 @@ export class Servico {
     const refs = {
       rival: Boolean(s.rivalMelhor), historica: Boolean(this.melhorHistorica(s, ehPneuDeChuva(volta.composto))),
       ideal: this.voltasLimpas(s, ehPneuDeChuva(volta.composto)).length >= 2,
+      fantasmas: this.#fantasmasDe(s).filter((f) => f.temVolta).map((f) => ({ ref: `fantasma${f.id}`, nome: f.nome ?? 'Rival sem nome', tempo: f.tempo })),
       frente: Boolean(s.vizinhos?.frente), tras: Boolean(s.vizinhos?.tras),
       pilotos: Object.entries(s.rivais ?? {}).filter(([, r]) => r.melhor).map(([i, r]) => ({ ref: `carro${i}`, nome: r.nome, tempo: r.melhor.tempo, pos: r.voltas.at(-1)?.pos ?? null })).sort((x, y) => (x.pos ?? 99) - (y.pos ?? 99)),
     };
+    const molhado = ehPneuDeChuva(volta.composto);
     const comum = { ...base, mapa, volta: volta.numero, referencias: refs };
-    if (!g || !ref) return { ...comum, vazio: 'Falta uma segunda volta limpa para ter com o que comparar.' };
+    if (!g || !ref) return { ...comum, dados: this.#dados(s, molhado, []), vazio: 'Falta uma segunda volta limpa para ter com o que comparar.' };
 
     const comparacao = compararVoltas(g, ref.grade, mapa, ref.refDe, volta);
-    const recentes = this.voltasLimpas(s, ehPneuDeChuva(volta.composto)).slice(-MAX_VOLTAS_ANALISE);
+    const aux = chaveAuxilios(auxiliosDa(s, volta));
+    const recentes = this.voltasLimpas(s, ehPneuDeChuva(volta.composto)).filter((v) => chaveAuxilios(auxiliosDa(s, v)) === aux).slice(-MAX_VOLTAS_ANALISE);
     const comGrade = recentes.filter((v) => this.grade(s, v.numero));
     const comps = comGrade.map((v) => compararVoltas(this.grade(s, v.numero), ref.grade, mapa, ref.refDe, v));
     const colunas = (x) => ({ t: x.t.map(Math.round), v: x.v.map(Math.round), acel: x.semPedais ? x.acel.map(() => null) : x.acel, freio: x.semPedais ? x.freio.map(() => null) : x.freio, marcha: x.marcha });
     const ideal = tipoRef === 'ideal' || ref.tipo === 'ideal' ? ref : this.referencia(s, mapa, 'ideal', volta);
+    const porCurva = prioridades(comps.length ? comps : [comparacao], mapa, comps.length ? comGrade.map((v) => v.numero) : [volta.numero]);
     return {
-      ...comum, passo: PASSO,
+      ...comum, passo: PASSO, dados: this.#dados(s, molhado, porCurva),
       referencia: { tipo: ref.tipo, nome: ref.nome, tempo: ref.tempo },
-      comparacao, prioridades: comConfianca(prioridades(comps.length ? comps : [comparacao], mapa, comps.length ? comGrade.map((v) => v.numero) : [volta.numero]), { tipo: ref.tipo, ...this.#evidencias(s, mapa, comGrade) }), habitos: comps.length ? habitos(comGrade.at(-1).numero === volta.numero ? comps : [...comps, comparacao]) : null,
-      observacao: volta.box ? 'Você passou pelo box nesta volta: o tempo a mais na entrada, na parada e na saída não conta como erro.' : volta.largada ? 'Volta de largada: começa parado e no meio do pelotão. O tempo a mais no começo é normal.' : volta.sc ? 'Volta com safety car: não serve para avaliar a pilotagem.' : null,
+      comparacao, prioridades: comConfianca(porCurva, this.#evidencias(s, mapa, comGrade)), habitos: comps.length ? habitos(comGrade.at(-1).numero === volta.numero ? comps : [...comps, comparacao]) : null,
+      observacao: volta.box ? 'Você passou pelo box nesta volta: o tempo a mais na entrada, na parada e na saída não conta como erro.' : volta.largada ? 'Volta de largada: começa parado e no meio do pelotão. O tempo a mais no começo é normal.' : volta.sc ? 'Volta com safety car: não serve para avaliar a pilotagem.'
+        : danoQuePesa(volta.danos) ? `Carro danificado nesta volta (${danoQuePesa(volta.danos).nome} com ${danoQuePesa(volta.danos).pct}%): o tempo perdido não conta como erro seu.` : null,
       ideal: ideal?.tempo ?? null,
       graficos: { voce: colunas(g), ref: colunas(ref.grade), refNome: ref.tipo === 'ideal' ? 'Sua melhor volta' : ref.nome },
     };
+  }
+
+  /** As voltas desta sessão bastam para conselhos concretos? */
+  #dados(s, molhado, porCurva) {
+    const r = voltasBastam(this.voltasLimpas(s, molhado).length, porCurva.filter((p) => p.voltas >= 4).map((p) => p.variacao), Boolean(s.rivalMelhor || this.melhorHistorica(s, molhado, true)));
+    const quebrado = s.voltas.filter((v) => this.valeTempo(v) && danoQuePesa(v.danos)).length;
+    if (r.texto && quebrado) r.texto += ` ${quebrado === 1 ? 'Uma volta ficou' : `${quebrado} voltas ficaram`} de fora porque o carro estava danificado.`;
+    return r;
+  }
+
+  /** Tempo da volta em cada curva; null se ela não serve para medir a curva `n`. */
+  #temposPorCurva(s, v, mapa, n) {
+    const g = this.grade(s, v.numero), c = mapa.curvas.find((x) => x.n === n);
+    if (!g || !c || naAmarela(v, c) || saidasDePista(g).some((x) => x.ini <= c.segFim && x.fim >= c.segIni)) return null;
+    return mapa.curvas.map((x) => tempoTrecho(g, x));
+  }
+
+  /** Voltas que valem para o treino, da mais antiga para a mais nova. */
+  #voltasDoTreino(t, mapa, depois) {
+    return this.arm.listarSessoes().filter((s) => s.pista === t.pista && s.formula === t.formula).sort((a, b) => a.inicio - b.inicio)
+      .flatMap((s) => this.voltasLimpas(s, t.molhado).filter((v) => (s.id === t.sessao ? v.numero > t.volta : s.inicio > t.inicio) === depois && (t.auxilios === undefined || chaveAuxilios(auxiliosDa(s, v)) === t.auxilios)).map((v) => this.#temposPorCurva(s, v, mapa, t.curva)))
+      .filter(Boolean);
+  }
+
+  #avaliar(t) {
+    const mapa = this.arm.lerPista(t.pista), i = mapa?.curvas.findIndex((c) => c.n === t.curva) ?? -1;
+    // Curvas detectadas de novo depois do começo: os tempos guardados são de outros trechos.
+    if (i < 0 || mapa.curvas.length !== t.tipico.length || mapa.curvas[i].segIni !== t.trecho[0] || mapa.curvas[i].segFim !== t.trecho[1]) return null;
+    const depois = this.#voltasDoTreino(t, mapa, true).slice(0, VOLTAS_TREINO).map((x) => naCurva(x, t.tipico, i));
+    return { r: avaliarTreino(t.antes, depois), nome: mapa.curvas[i].nome, i, mapa };
+  }
+
+  #treinoAtivo(s) { return this.arm.lerTreinos().find((t) => !t.fim && t.pista === s.pista && t.formula === s.formula) ?? null; }
+
+  #fecharTreino(id, resultado) {
+    this.arm.salvarTreinos(this.arm.lerTreinos().map((t) => (t.id === id ? { ...t, fim: Date.now(), resultado } : t)));
+  }
+
+  treino(id) {
+    const s = this.sessao(id);
+    if (!s) return null;
+    const lista = this.arm.lerTreinos(), daPista = (t) => t.pista === s.pista && t.formula === s.formula;
+    const mostrar = (t) => {
+      const a = t.fim ? { r: t.resultado, nome: t.nome } : this.#avaliar(t);
+      return { id: t.id, curva: t.curva, nome: a?.nome ?? t.nome, pista: t.nomePista, inicio: t.inicio, dica: t.dica, codigo: t.codigo, resultado: a?.r ?? null,
+        texto: a?.r ? textoTreino(a.r, a.nome) : t.fim ? 'Encerrado antes de dar para conferir.' : 'As curvas desta pista foram detectadas de novo e as medições antigas não valem mais. Encerre e comece outro treino.' };
+    };
+    const ativo = lista.find((t) => !t.fim && daPista(t));
+    // Dicas que já foram testadas até o fim: o que funciona com este piloto.
+    const testadas = lista.filter((t) => t.fim && t.resultado && t.resultado.veredito !== 'faltam');
+    return { sessaoId: s.id, total: VOLTAS_TREINO, ativo: ativo ? mostrar(ativo) : null, feitos: testadas.reverse().map(mostrar) };
+  }
+
+  comecarTreino(id, curva) {
+    const s = this.sessao(id), a = s && this.analise(id);
+    const p = a?.prioridades?.find((x) => x.n === curva), c = a?.mapa?.curvas.find((x) => x.n === curva);
+    if (!p || !c) throw new Error('Curva não encontrada nesta sessão');
+    if (this.#treinoAtivo(s)) throw new Error('Já existe um treino aberto nesta pista. Encerre-o antes de começar outro');
+    // "Depois" é a partir de agora, mesmo que a curva tenha sido escolhida olhando uma sessão antiga.
+    const recente = this.arm.listarSessoes().find((x) => x.pista === s.pista && x.formula === s.formula) ?? s;
+    const t = { id: `${Date.now()}`, pista: s.pista, nomePista: s.nomePista, formula: s.formula, molhado: ehPneuDeChuva(a.voltas.find((v) => v.numero === a.volta).composto), sessao: recente.id, volta: recente.voltas.at(-1).numero, inicio: Date.now(), auxilios: chaveAuxilios(auxiliosDa(recente, recente.voltas.at(-1))),
+      curva, nome: c.nome, trecho: [c.segIni, c.segFim], codigo: p.causa?.codigo ?? null, dica: p.causa ? { titulo: p.causa.titulo, faca: p.causa.simples?.faca ?? p.causa.acao } : null };
+    const voltas = this.#voltasDoTreino(t, a.mapa, false).slice(-ANTES_MAXIMO);
+    if (voltas.length < ANTES_MINIMO) throw new Error(`Dê pelo menos ${ANTES_MINIMO} voltas limpas nesta pista antes de treinar: o app precisa saber como você faz a curva hoje`);
+    t.tipico = tempoTipico(voltas);
+    t.antes = voltas.map((x) => Math.round(naCurva(x, t.tipico, a.mapa.curvas.indexOf(c))));
+    this.arm.salvarTreinos([...this.arm.lerTreinos(), t]);
+    return this.treino(id);
+  }
+
+  encerrarTreino(id) {
+    const t = this.arm.lerTreinos().find((x) => x.id === String(id) && !x.fim);
+    if (!t) throw new Error('Treino não encontrado');
+    this.#fecharTreino(t.id, this.#avaliar(t)?.r ?? null);
+    return { ok: true };
+  }
+
+  /** No fim de cada volta: como foi a curva treinada e, quando dá para saber, se funcionou. */
+  recadoTreino(s, volta) {
+    const t = this.#treinoAtivo(s), a = t && this.#avaliar(t);
+    const outros = (v) => t?.auxilios !== undefined && chaveAuxilios(auxiliosDa(s, v)) !== t.auxilios;
+    if (a && outros(volta)) {
+      const antes = s.voltas.findLast((v) => v.numero < volta.numero);
+      return antes && outros(antes) ? null : { nivel: 'info', tema: 'treino', texto: 'Você mudou os auxílios: estas voltas não entram no treino da curva.' };
+    }
+    if (!a || !this.limpa(volta) || ehPneuDeChuva(volta.composto) !== t.molhado) return null;
+    const tempos = this.#temposPorCurva(s, volta, a.mapa, t.curva);
+    if (a.r.veredito !== 'faltam') this.#fecharTreino(t.id, a.r);
+    const texto = falaTreino(a.r, a.nome, tempos && naCurva(tempos, t.tipico, a.i));
+    return texto && { nivel: 'info', tema: 'treino', texto };
   }
 
   acerto(id) {
     const s = this.sessao(id);
     if (!s) return null;
     const mapa = this.mapa(s);
-    const completas = s.voltas.filter((v) => v.completa && !v.box && !v.garagem && !v.sc && !v.largada);
+    const completas = s.voltas.filter((v) => v.completa && !v.box && !v.garagem && !v.sc && !v.largada && !danoQuePesa(v.danos));
     const atual = this.gravador.sessao?.id === id && this.gravador.eu.acerto?.pressaoFreio ? this.gravador.eu.acerto : null;
     const ultimo = s.voltas.findLast((v) => v.acerto)?.acerto ?? atual;
     const chave = chaveAcerto(ultimo);
-    const comEsse = completas.filter((v) => chaveAcerto(v.acerto) === chave).slice(-MAX_VOLTAS_ANALISE);
+    const auxilios = auxiliosDa(s, s.voltas.at(-1)) ?? {}, aux = chaveAuxilios(auxilios), grupo = grupoDaSessao(s);
+    const comEsse = completas.filter((v) => chaveAcerto(v.acerto) === chave && chaveAuxilios(auxiliosDa(s, v)) === aux).slice(-MAX_VOLTAS_ANALISE);
     const medidas = !mapa ? [] : comEsse.map((v) => this.grade(s, v.numero)).filter((g) => g?.desF)
       .map((g) => mapa.curvas.map((c) => ({ curva: c.n, medida: medirCurva(g, c) })));
-    const auxilios = { ...s.assistencias, tracao: s.tracao, abs: s.abs };
     const diag = sugerirAcerto({ auxilios, voltas: comEsse, medidas, acerto: ultimo, radarRivais: Object.values(s.rivais).map((r) => r.radar) });
-    const historico = this.arm.listarSessoes().filter((x) => x.pista === s.pista && x.formula === s.formula).sort((x, y) => x.inicio - y.inicio)
-      .flatMap((x) => x.voltas.filter((v) => this.limpa(v)).map((v) => ({ ...v, nomeSessao: `${SESSOES[x.tipo] ?? 'Sessão'} de ${new Date(x.inicio).toLocaleDateString('pt-BR')}` })));
+    // Combustível, pneu e auxílios mudam o tempo mais que o acerto: só entram voltas do mesmo tipo de sessão e com os mesmos auxílios.
+    const todas = this.arm.listarSessoes().filter((x) => x.pista === s.pista && x.formula === s.formula).sort((x, y) => x.inicio - y.inicio)
+      .flatMap((x) => x.voltas.filter((v) => this.limpa(v)).map((v) => ({ ...v, serve: grupoDaSessao(x) === grupo && chaveAuxilios(auxiliosDa(x, v)) === aux, nomeSessao: `${SESSOES[x.tipo] ?? 'Sessão'} de ${new Date(x.inicio).toLocaleDateString('pt-BR')}` })));
+    const historico = todas.filter((v) => v.serve), comparadoCom = { grupo: NOME_GRUPO[grupo], deFora: todas.length - historico.length };
     const molhado = s.voltas.length ? ehPneuDeChuva(s.voltas.at(-1).composto) : s.clima >= 3;
     const partida = acertoParaAuxilios(acertoBase(s.pista, molhado), auxilios);
     return {
       sessao: resumoSessao(s), campos: CAMPOS, atual: ultimo, base: partida.valores, auxilios: partida.itens, molhado, carro2026: s.formula === 13,
-      voltasAvaliadas: comEsse.length, confianca: porAmostras(comEsse.length, 4, 8), parcFerme: Boolean(s.parcFerme) && ehCorrida(s.tipo), ...diag, comparacao: compararAcertos(historico), testeAB: testeAB(historico),
+      voltasAvaliadas: comEsse.length, dados: voltasBastam(comEsse.length, [80], true), // o comportamento do carro varia menos que o tempo: 8 voltas bastam
+      parcFerme: Boolean(s.parcFerme) && ehCorrida(s.tipo), ...diag, comparadoCom, comparacao: compararAcertos(historico), testeAB: testeAB(historico),
     };
+  }
+
+  /** Voltas de outros pilotos vistas nesta pista, com o mesmo tipo de carro. */
+  #fantasmasDe(s) { return this.arm.lerFantasmas().voltas.filter((f) => f.pista === s.pista && f.formula === s.formula); }
+
+  #gradeFantasma(f, comprimento) {
+    const chave = `fantasma/${f.id}`;
+    if (this.cache.has(chave)) return this.cache.get(chave);
+    const amostras = f.temVolta ? this.arm.lerVoltaFantasma(f.id) : null;
+    if (!amostras || !voltaCompleta(amostras.d, comprimento)) return null;
+    const g = reamostrar(amostras, comprimento, f.tempo);
+    this.cache.set(chave, g);
+    return g;
+  }
+
+  #novoFantasma(b, dados) {
+    const f = { id: b.voltas.reduce((m, x) => Math.max(m, x.id), 0) + 1, visto: Date.now(), temVolta: false, ...dados };
+    b.voltas.push(f);
+    return f;
+  }
+
+  #anotarFantasma(s, f) {
+    const b = this.arm.lerFantasmas(), igual = b.voltas.find((x) => x.pista === s.pista && x.formula === s.formula && x.tempo === f.tempo && x.s1 === f.s1);
+    if (igual) Object.assign(igual, { ...f, visto: Date.now(), nome: f.nome ?? igual.nome });
+    s.fantasmaId = (igual ?? this.#novoFantasma(b, { ...f, pista: s.pista, formula: s.formula })).id;
+    this.arm.salvarFantasmas(b);
+  }
+
+  /** Mudanças pedidas na tela: marcar amigo, dar nome a um rival, anotar um tempo à mão ou apagar. */
+  mudarFantasma({ acao, sessao, id, nome, sim, tempo, setores }) {
+    const b = this.arm.lerFantasmas(), f = b.voltas.find((x) => x.id === Number(id)), n = String(nome ?? '').trim().slice(0, 40);
+    const amigar = () => { if (!ehAmigo(b.amigos, n)) b.amigos.push(n); };
+    if (acao !== 'apagar' && !n) throw new Error('Escreva o nome do piloto');
+    if (acao === 'amigo') { if (sim) amigar(); else b.amigos = b.amigos.filter((x) => !ehAmigo([x], n)); }
+    else if (acao === 'renomear' || acao === 'apagar') {
+      if (!f) throw new Error('Volta não encontrada');
+      if (acao === 'renomear') f.nome = n;
+      else { b.voltas = b.voltas.filter((x) => x !== f); this.arm.apagarVoltaFantasma(f.id); this.cache.delete(`fantasma/${f.id}`); }
+    } else if (acao === 'anotar') {
+      const s = this.sessao(sessao), partes = (setores ?? []).map(Number);
+      if (!s) throw new Error('Sessão não encontrada');
+      if (!Number.isInteger(tempo) || tempo < 20000 || tempo > 600000) throw new Error('Escreva o tempo assim: 1:23.456');
+      if (partes.length && (partes.length !== 3 || partes.some((x) => !(x > 0)) || Math.abs(partes[0] + partes[1] + partes[2] - tempo) > 5)) throw new Error('A soma dos três setores não bate com o tempo da volta');
+      amigar();
+      b.voltas = b.voltas.filter((x) => !(x.manual && x.pista === s.pista && x.formula === s.formula && ehAmigo([x.nome], n)));
+      this.#novoFantasma(b, { pista: s.pista, formula: s.formula, nome: n, tempo, s1: partes[0] ?? 0, s2: partes[1] ?? 0, s3: partes[2] ?? 0, manual: true });
+    } else throw new Error('Ação desconhecida');
+    this.arm.salvarFantasmas(b);
+    return { ok: true };
+  }
+
+  /** Aba Tomada de tempo: placar com amigos e rival, seus setores, evolução e efeito dos auxílios. */
+  tomada(id, { contra } = {}) {
+    const s = this.sessao(id);
+    if (!s) return null;
+    const viva = this.gravador.sessao, sessoes = this.arm.listarSessoes().filter((x) => x.id !== viva?.id);
+    if (viva?.pista !== undefined) sessoes.push(viva);
+    const minhas = sessoes.filter((x) => x.contraRelogio && x.pista === s.pista && x.formula === s.formula).sort((a, b) => a.inicio - b.inicio);
+    const voltas = minhas.flatMap((x) => x.voltas.filter((v) => this.limpa(v)).map((v) => ({ sessao: x.id, inicio: x.inicio, numero: v.numero, tempo: v.tempo, s1: v.s1, s2: v.s2, s3: v.s3, auxilios: auxiliosDa(x, v) })));
+    const melhor = voltas.reduce((m, v) => (!m || v.tempo < m.tempo ? v : m), null), doJogo = minhas.map((x) => x.recordeJogo).filter(Boolean).reduce((m, r) => (!m || r.tempo < m.tempo ? r : m), null);
+    const ultima = voltas.at(-1) ?? null, auxilios = ultima?.auxilios ?? null;
+    // O recorde do jogo pode ser de antes do app: dele só se conhecem três auxílios.
+    const eu = doJogo && (!melhor || doJogo.tempo < melhor.tempo) ? { ...doJogo, doJogo: true, auxilios: { tracao: doJogo.tracao, abs: doJogo.abs, cambio: doJogo.cambio ? 3 : 1 } } : melhor && { ...melhor, igual: doJogo?.igual };
+    const b = this.arm.lerFantasmas(), daPista = this.#fantasmasDe(s);
+    const rivalId = daPista.find((f) => f.id === s.fantasmaId)?.id ?? daPista.filter((f) => !f.manual).sort((x, y) => y.visto - x.visto)[0]?.id ?? null;
+    const placar = montarPlacar({ eu, voltas: daPista, amigos: b.amigos, rivalId });
+    const menor = (k) => Math.min(...voltas.map((v) => v[k]).filter((x) => x > 0)), soma = menor('s1') + menor('s2') + menor('s3');
+    return {
+      sessao: resumoSessao(s), sessoes: minhas.length, voltas: voltas.slice(-40).map(({ auxilios: a, ...v }) => ({ ...v, auxilios: chaveAuxilios(a) })), total: voltas.length, melhor, doJogo, ultima,
+      ideal: Number.isFinite(soma) ? { tempo: soma, s1: menor('s1'), s2: menor('s2'), s3: menor('s3') } : null, placar, amigos: b.amigos,
+      auxilios: listaAuxilios(auxilios), efeito: efeitoDosAuxilios(voltas), curvas: melhor ? this.#curvasContra(minhas.find((x) => x.id === melhor.sessao), melhor, placar.filter((p) => p.temVolta), Number(contra)) : null,
+    };
+  }
+
+  /** Sua melhor volta contra a de um amigo ou do rival, curva por curva. */
+  #curvasContra(s, volta, opcoes, contra) {
+    const mapa = this.mapa(s), g = this.grade(s, volta.numero), f = opcoes.find((x) => x.id === contra) ?? opcoes.find((x) => x.rival) ?? opcoes[0];
+    const ref = f && this.#gradeFantasma(f, s.comprimento);
+    if (!mapa || !g || !ref) return null;
+    const { trechos } = compararVoltas(g, ref, mapa, undefined, s.voltas.find((v) => v.numero === volta.numero));
+    return { contra: f.id, nome: f.nome ?? 'Rival sem nome', opcoes: opcoes.map((x) => ({ id: x.id, nome: x.nome ?? 'Rival sem nome' })), sessao: s.id, volta: volta.numero, trechos: trechos.map((t) => ({ n: t.n, nome: t.nome, perda: t.perda, causa: t.causas[0] ?? null })) };
   }
 
   corrida(id) {
@@ -331,12 +540,13 @@ export class Servico {
     const rival = contra(this.referencia(s, mapa, 'rival', base)), ideal = contra(this.referencia(s, mapa, 'ideal', base));
     const ev = mapa ? this.#evidencias(s, mapa, comGrade) : {};
     const doRecorde = ev.recorde && prioridades(ev.recorde.comps, mapa, comGrade.map((v) => v.numero)).map((c) => ({ ...c, ...ev.recorde.provas.get(c.n) })).filter((c) => c.forca).sort((a, b) => b.perda - a.perda);
-    return relatorioCorrida({
-      sessao: s, curvas: ideal && comConfianca(ideal, { tipo: 'ideal', ...ev }), perdaBox, ritmoPneu: ritmoDosPneus(this.aprendizado(s)), erros, exigeDois: regraDoisCompostos(s), desgasteAnterior: this.#desgasteAnterior(s, s.totalVoltas),
+    const relatorio = relatorioCorrida({
+      sessao: s, curvas: ideal && comConfianca(ideal, ev), perdaBox, ritmoPneu: ritmoDosPneus(this.aprendizado(s)), erros, exigeDois: regraDoisCompostos(s), desgasteAnterior: this.#desgasteAnterior(s, s.totalVoltas),
       contraRival: rival && { nome: s.rivalMelhor.nome, curvas: rival.filter((c) => ev.rival?.provas.get(c.n)?.forca).slice(0, 3).map(({ n, nome, lado, perda, repetiu, voltas, causa }) => ({ n, nome, lado, perda, vezes: repetiu, voltas, causa })) },
-      contraRecorde: doRecorde?.length ? { nome: ev.recorde.nome, curvas: doRecorde.slice(0, 4).map(({ n, nome, lado, perda, voltas, forca, causa }) => ({ n, nome, lado, perda, voltas, causa, confianca: forca > 1 ? 'alta' : 'media' })) } : null,
+      contraRecorde: doRecorde?.length ? { nome: ev.recorde.nome, curvas: doRecorde.slice(0, 4).map(({ n, nome, lado, perda, voltas, forca, p, causa }) => ({ n, nome, lado, perda, voltas, causa, p, confianca: forca > 1 ? 'alta' : 'media' })) } : null,
       combustivel: calcularCombustivel(s.voltas, s.totalVoltas), ia: nivelIA(s, limpas.map((v) => v.tempo), true),
     });
+    return relatorio && { ...relatorio, dados: this.#dados(s, molhado, ideal ?? []) };
   }
 
   /** Você contra o carro logo à frente e o logo atrás, na última volta de cada um. */
@@ -366,7 +576,8 @@ export class Servico {
   /** Como você pilota: técnica de pedal e câmbio, preparo da volta rápida, nível da IA e assistências. */
   /** Como o piloto gasta cada pneu que usou na sessão. */
   pneus(s) {
-    const mapa = this.mapa(s), normais = s.voltas.filter((v) => v.completa && !v.box && !v.sc && !v.garagem && !v.largada && !ehPneuDeChuva(v.composto));
+    if (s.contraRelogio) return []; // na tomada de tempo o pneu não gasta
+    const mapa = this.mapa(s), normais = s.voltas.filter((v) => v.completa && !v.box && !v.sc && !v.garagem && !v.largada && !ehPneuDeChuva(v.composto) && !danoQuePesa(v.danos));
     return [...new Set(normais.map((v) => v.composto))].map((c) => {
       const voltas = normais.filter((v) => v.composto === c).slice(-MAX_VOLTAS_ANALISE);
       return analisarDesgaste({ voltas, grades: voltas.map((v) => this.grade(s, v.numero)), mapa, rivais: s.rivais });
@@ -376,7 +587,7 @@ export class Servico {
   /** Dica de poupar pneu no fim de uma volta de corrida, ou null. */
   recadoPneu(s, volta) {
     const { danos } = this.gravador.eu;
-    if (!ehCorrida(s.tipo) || !s.totalVoltas || !danos || volta.box || volta.sc) return null;
+    if (!ehCorrida(s.tipo) || !s.totalVoltas || !danos || volta.box || volta.sc || danoQuePesa(volta.danos)) return null;
     const stint = [];
     for (const v of s.voltas.toReversed()) { if (v.box || v.composto !== volta.composto) break; if (!v.sc && !v.largada && v.desgasteIni && v.desgasteFim) stint.unshift(v); }
     const chave = `${s.id}/${s.voltas.filter((v) => v.box).length}`;
@@ -410,11 +621,11 @@ export class Servico {
       referencia = outra?.nome ?? null;
       tecnica = analisarTecnica(g, mapa, { ref: outra?.grade, rpmMax: s.rpmMax, cambioAutomatico: s.assistencias?.cambio === 3 });
     }
-    const todas = s.voltas.filter((x) => x.completa && !x.box && !x.sc && !x.largada);
+    const todas = s.voltas.filter((x) => x.completa && !x.box && !x.sc && !x.largada && !danoQuePesa(x.danos));
     return {
       sessao: resumoSessao(s), volta: v?.numero ?? null, tempo: v?.tempo ?? null, referencia, tecnica, pneus: this.pneus(s),
       voltas: completas.map((x) => ({ numero: x.numero, tempo: x.tempo })),
-      preparo: corrida ? null : preparoVolta(v),
+      preparo: corrida || s.contraRelogio ? null : preparoVolta(v),
       dificuldade: this.dificuldade(s.id), ia: nivelIA(s, limpas.map((x) => x.tempo), corrida),
       assistencias: assistencias({ ...s.assistencias, tracao: s.tracao, abs: s.abs }, constancia(limpas.map((x) => x.tempo)), todas.length ? todas.filter((x) => !x.valida).length / todas.length : 0),
     };
@@ -471,6 +682,12 @@ export class Servico {
   relatorio(tipo) {
     const g = this.gravador, s = g.sessao;
     if (!s || s.pista === undefined || !this.#viva(s)) return ['Nenhuma sessão em andamento.'];
+    if (s.contraRelogio) {
+      const minha = Math.min(...s.voltas.filter((v) => this.valeTempo(v)).map((v) => v.tempo)), r = g.fantasma, nome = r?.nome ?? 'o rival';
+      if (!Number.isFinite(minha)) return ['Tomada de tempo: complete uma volta limpa para eu comparar.'];
+      const falta = r && minha - r.tempo, seg = (Math.abs(falta) / 1000).toFixed(2).replace('.', ',');
+      return [!r ? 'Nenhum rival carregado no jogo.' : falta > 0 ? `Faltam ${seg} segundos para passar ${nome}.` : `Você está ${seg} segundos na frente de ${nome}.`, 'Aqui pneu, combustível e bateria não mudam o tempo: só a pilotagem e o acerto.'];
+    }
     const corrida = ehCorrida(s.tipo);
     return relatorio(tipo, {
       tabela: tabelaRivais(g.carros, g.jogador, s), corrida, numVolta: g.eu.volta.numVolta, totalVoltas: s.totalVoltas, combVoltas: this.margemCombustivel(s),
@@ -482,7 +699,7 @@ export class Servico {
   modoEnergia() {
     const g = this.gravador, s = g.sessao;
     const { volta, status, tel2 } = g.eu;
-    if (!s?.assistencias || !volta || !status) return null;
+    if (!s?.assistencias || !volta || !status || s.contraRelogio) return null;
     if (s.assistencias.ers === 1) return { automatico: true, atual: status.ersModo };
     if (this.guiaEnergia?.id !== s.id) this.guiaEnergia = { id: s.id, guia: new GuiaEnergia() };
     const corrida = ehCorrida(s.tipo);
@@ -537,10 +754,10 @@ export class Servico {
       gapTras: tras ? tras.volta.frenteMin * 60000 + tras.volta.frenteMs : 0, nomeTras: tras && nomePiloto(tras.part, g.carros.indexOf(tras)),
       combVoltas: this.margemCombustivel(s), consumo: calcularCombustivel(s.voltas, 1)?.porVolta ?? null,
       avisos: volta.avisosCorte, penalidades: volta.penalidades, driveThrough: volta.driveThrough, stopGo: volta.stopGo, invalida: volta.invalida === 1,
-      danos: danos && { asa: Math.max(danos.asaDE, danos.asaDD), assoalho: danos.assoalho, difusor: danos.difusor, lateral: danos.lateral },
-      desgaste, rodaGasta: desgastes.indexOf(desgaste), tempSup: tel?.tempPneuSup ?? null, bandeira: status.bandeira, sc: [1, 2].includes(g.info.safetyCar), plano, paradas: volta.paradas, guia,
+      danos: danos && { asa: Math.max(danos.asaDE, danos.asaDD), asaT: danos.asaT, assoalho: danos.assoalho, difusor: danos.difusor, lateral: danos.lateral },
+      desgaste: s.contraRelogio ? 0 : desgaste, rodaGasta: desgastes.indexOf(desgaste), tempSup: s.contraRelogio ? null : tel?.tempPneuSup ?? null, bandeira: status.bandeira, sc: [1, 2].includes(g.info.safetyCar), plano, paradas: volta.paradas, guia,
       carros: tabela,
-      chovendo: s.clima >= 3, mudancaClima: this.#mudancaClima(s), saidaPista: this.#saidaPista(s),
+      chovendo: s.clima >= 3, mudancaClima: s.contraRelogio ? null : this.#mudancaClima(s), saidaPista: this.#saidaPista(s),
     });
   }
 
@@ -672,13 +889,17 @@ export class Servico {
 
   /** Chamado ao fim de cada volta: analisa e prepara o recado do engenheiro. */
   debrief(sessao, volta) {
+    const dano = danoQuePesa(volta.danos);
+    if (dano) return this.#debriefComDano(sessao, volta, dano);
     const a = this.analise(sessao.id, { volta: volta.numero });
     if (!a?.comparacao || a.volta !== volta.numero || !this.limpa({ ...volta, valida: true })) return null;
     // Não repete a mesma curva em voltas seguidas: dá tempo de você corrigir.
     if (this.curvasDitas?.id !== sessao.id) this.curvasDitas = { id: sessao.id, em: new Map() };
     const { em } = this.curvasDitas, evitar = new Set([...em].filter(([, n]) => volta.numero > n && volta.numero - n < 3).map(([n]) => n));
     const confiancas = new Map(a.prioridades.map((p) => [p.n, p.confianca]));
-    const frases = (simples) => resumoRadio(volta, a.comparacao, a.referencia, simples, a.habitos, evitar, confiancas);
+    // Durante um treino, só a curva treinada importa: das outras, ele só avisa a saída de pista.
+    const treinando = Boolean(this.#treinoAtivo(sessao));
+    const frases = (simples) => resumoRadio(volta, a.comparacao, a.referencia, simples, a.habitos, evitar, confiancas).filter((f, i) => !treinando || !i || f.startsWith('Você saiu da pista'));
     const normais = frases(false);
     for (const t of a.comparacao.trechos) if (normais.some((f) => f.includes(`${t.nome}: perdeu`) && !f.includes('deslize'))) em.set(t.n, volta.numero);
     const piores = a.comparacao.trechos.map((t) => ({ ...t, perda: t.propria })).filter((t) => t.perda >= 30 && !t.especial).sort((x, y) => y.perda - x.perda).slice(0, 3);
@@ -686,6 +907,19 @@ export class Servico {
       volta: volta.numero, tempo: volta.tempo, valida: volta.valida, referencia: a.referencia, trechos: piores,
       frases: normais, frasesSimples: frases(true),
     };
+    return this.ultimoDebrief;
+  }
+
+  /** Carro quebrado: diz uma vez que a perda é do carro e o que fazer, e não cobra curva nenhuma até consertar. */
+  #debriefComDano(s, volta, dano) {
+    if (volta.box || volta.garagem || volta.sc) return null;
+    const antes = s.voltas.findLast((v) => v.numero < volta.numero), d = danoQuePesa(antes?.danos);
+    if (d && d.peca === dano.peca && dano.pct - d.pct < 10 && this.danoDito === s.id) return null;
+    this.danoDito = s.id;
+    const plano = this.planoRadio?.id === s.id ? this.planoRadio.plano : null, para = plano?.paradas[0];
+    const conserto = dano.peca !== 'asaD' ? null : !ehCorrida(s.tipo) ? 'Volte ao box para trocar a asa.' : para ? `A asa é trocada na parada, volta ${para.volta}.` : plano ? 'Parar só para trocar a asa não compensa: leve assim até o fim.' : null;
+    const frases = [`${dano.nome[0].toUpperCase()}${dano.nome.slice(1)} com ${dano.pct}% de dano: o carro está mais lento.`, 'Freie um pouco antes nas curvas. Não conto esses erros como seus até consertar.', conserto].filter(Boolean);
+    this.ultimoDebrief = { volta: volta.numero, tempo: volta.tempo, valida: volta.valida, referencia: null, trechos: [], frases, frasesSimples: frases };
     return this.ultimoDebrief;
   }
 
@@ -748,8 +982,9 @@ export class Servico {
       composto: status ? nomeComposto(status.compostoVisual) : null, compostoId: status?.compostoVisual, idadePneu: status?.idadePneu,
       combustivel: ehCorrida(s.tipo) ? this.margemCombustivel(s) : status?.voltasCombustivel ?? null, ers: status ? status.ersEnergia / 4e6 : null, guia: this.modoEnergia(), penalidades: volta.penalidades,
     };
+    if (s.contraRelogio) Object.assign(saida, { desgaste: null, taxaPneu: null, combustivel: null, ers: null, tomada: { rival: g.fantasma && { nome: g.fantasma.nome, tempo: g.fantasma.tempo } } }); // nada disso muda na tomada de tempo
     Object.assign(saida, this.#painelAoVivo(s));
-    const limpas = s.voltas.filter((v) => this.limpa(v));
+    const limpas = s.voltas.filter((v) => this.valeTempo(v));
     saida.melhor = limpas.length ? Math.min(...limpas.map((v) => v.tempo)) : null;
     const ref = this.#referenciaAoVivo();
     if (!ref.vazia && volta.distancia >= 0) {
