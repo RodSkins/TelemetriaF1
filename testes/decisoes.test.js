@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { GuiaEnergia } from '../src/analise/energia.js';
 import { Engenheiro } from '../src/analise/engenheiro.js';
-import { ajustarAosRivais, janelaDeParada, planejar, planejarComMudanca } from '../src/analise/estrategia.js';
+import { ajustarAosRivais, custoTrafego, fraseRetorno, janelaDeParada, preverRetorno, planejar, planejarComMudanca } from '../src/analise/estrategia.js';
 import { decodificar } from '../src/protocolo.js';
 import { simular } from '../src/simulador.js';
 import { montar } from './apoio.js';
@@ -36,11 +36,14 @@ test('adversários mudam a volta da parada', () => {
   assert.deepEqual([ajustarAosRivais(janela, [eu, ameaca], ctx)].map((x) => [x.volta, x.tipo])[0], [10, 'defesa']);
   assert.equal(ajustarAosRivais(janela, [eu, { ...ameaca, noBox: true }], ctx), null);
   assert.equal(ajustarAosRivais(janela, [eu], { ...ctx, undercut: [{ lado: 'frente', nome: 'SILVA' }] }).tipo, 'ataque');
-  // Um carro lento que estará logo à frente na volta ideal, mas não uma volta depois.
-  const lento = { i: 2, nome: 'LENTO', gap: -20800, ritmo: 90700, paradas: 0, idade: 9 };
-  const t = ajustarAosRivais({ ...janela, ideal: 11, voltas: janela.voltas.map((v) => ({ ...v, dif: Math.abs(v.volta - 11) * 300 })) }, [eu, lento], ctx);
-  assert.equal(t.tipo, 'transito');
-  assert.notEqual(t.volta, 11);
+  // Carros lentos que estarão logo à frente agora, mas não daqui a algumas voltas: o plano espera.
+  const lentos = [20800, 20000, 19000].map((g, i) => ({ i: i + 2, nome: `LENTO${i}`, gap: -g, ritmo: 91400, paradas: 0, idade: 9 }));
+  const trafego = custoTrafego([eu, ...lentos], ctx);
+  assert.ok(trafego(10) > trafego(13), `${trafego(10)} x ${trafego(13)}`);
+  assert.ok(planejar({ ...base, trafego: (v) => (v >= 16 && v <= 17 ? 3000 : 0) })[0].paradas[0].volta > planejar(base)[0].paradas[0].volta - 3);
+  const r = preverRetorno([eu, ...lentos], 10, ctx);
+  assert.deepEqual([r.posicao, r.atras, r.folga], [4, 'LENTO0', 1200]);
+  assert.equal(fraseRetorno(r), 'Você volta em P4, 1,2 segundos atrás de LENTO0.');
 });
 
 test('modo de bateria conforme a situação', () => {

@@ -50,7 +50,7 @@ export function tabelaRivais(carros, eu, sessao) {
 
 /** Resumo de uma sessão já encerrada, pelas voltas gravadas de cada carro. */
 export function resumoRivais(sessao) {
-  const linha = (nome, voltas, eu = false) => {
+  const linha = (nome, voltas, eu = false, ref = null) => {
     const boas = voltas.filter((v) => v.completa && !v.box && !v.sc && v.n > 1);
     const stints = [];
     for (const v of voltas) {
@@ -59,11 +59,11 @@ export function resumoRivais(sessao) {
       if (v.box) stints.at(-1).fechado = true;
     }
     return {
-      nome, eu, voltas: voltas.length, melhor: boas.length ? Math.min(...boas.map((v) => v.tempo)) : null, ritmo: boas.length ? Math.round(mediana(boas.map((v) => v.tempo))) : null,
+      nome, eu, ref, voltas: voltas.length, melhor: boas.length ? Math.min(...boas.map((v) => v.tempo)) : null, ritmo: boas.length ? Math.round(mediana(boas.map((v) => v.tempo))) : null,
       pos: voltas.at(-1)?.pos ?? null, stints: stints.map(({ fechado, ...s }) => s),
     };
   };
   const minhas = sessao.voltas.map((v) => ({ n: v.numero, ...v, pos: v.posicao }));
-  return [linha('Você', minhas, true), ...Object.values(sessao.rivais).filter((r) => r.voltas.length).map((r) => linha(r.nome, r.voltas))]
+  return [linha('Você', minhas, true), ...Object.entries(sessao.rivais).filter(([, r]) => r.voltas.length).map(([i, r]) => linha(r.nome, r.voltas, false, r.melhor ? `carro${i}` : null))]
     .sort((a, b) => (a.pos ?? 99) - (b.pos ?? 99) || (a.melhor ?? Infinity) - (b.melhor ?? Infinity));
 }

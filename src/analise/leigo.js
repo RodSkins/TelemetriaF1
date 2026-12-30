@@ -23,6 +23,9 @@ export function explicar(causa, t, c) {
     case 'recuperando': return {
       oque: 'Você ainda estava voltando da saída de pista da curva anterior. O tempo perdido aqui é consequência dela.',
       faca: 'Não mude nada nesta curva. Resolva a anterior e esta melhora junto.', sinal: 'Você chega aqui na velocidade de sempre.', curto: 'Foi consequência da saída de pista' };
+    case 'box': case 'largada': case 'sc': case 'amarela': return {
+      oque: `${causa.titulo}: ${causa.detalhe.charAt(0).toLowerCase()}${causa.detalhe.slice(1)} Não foi erro seu.`,
+      faca: 'Nada a corrigir. Olhe uma volta normal para avaliar esta curva.', sinal: 'Nas voltas normais o tempo aqui volta ao de sempre.', curto: 'Nada a corrigir' };
     case 'freio-desnecessario': return {
       oque: 'Você pisou no freio numa curva que dá para fazer sem frear.',
       faca: 'Em vez de frear, só tire um pouco o pé do acelerador antes de virar.', sinal: 'O carro faz a curva sem abrir demais e sem você tocar no freio.', curto: 'Só tire um pouco o pé, sem frear' };

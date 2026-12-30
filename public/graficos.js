@@ -116,3 +116,33 @@ export function barraStints(stints) {
     return `<span style="flex:${n};background:${CORES_PNEU[s.composto] ?? '#999'}">${n / total > 0.14 ? `${esc(s.nome)} · ${n}` : n / total > 0.05 ? n : ''}</span>`;
   }).join('')}</div>`;
 }
+
+/** Barras a partir do zero: vermelho à direita perde tempo, azul à esquerda ganha. itens: [{ rotulo, sub, valor (ms), texto, dica, dados }] */
+export function barrasZero(itens, { esquerda = 'ganha tempo', direita = 'perde tempo' } = {}) {
+  const lim = Math.max(1, ...itens.map((x) => Math.abs(x.valor))), so = itens.every((x) => x.valor >= 0);
+  return `<div class="bz ${so ? 'so-perda' : ''}">${so ? '' : `<div class="bz-eixo" aria-hidden="true"><span></span><span class="nota">${esquerda}</span><span class="nota">${direita}</span><span></span></div>`}${itens.map((x) => {
+    const w = (Math.abs(x.valor) / lim) * 100, tag = x.dados ? 'button type="button"' : 'div';
+    return `<${tag} class="bz-linha ${x.ativa ? 'ativa' : ''}" ${x.dados ?? ''} ${x.dica ? `data-dica="${esc(x.dica)}"` : ''}><span class="bz-nome">${esc(x.rotulo)}${x.sub ? ` <span class="nota">${esc(x.sub)}</span>` : ''}</span><span class="bz-esq" aria-hidden="true">${x.valor < 0 ? `<i style="width:${w}%"></i>` : ''}</span><span class="bz-dir" aria-hidden="true">${x.valor > 0 ? `<i style="width:${w}%"></i>` : ''}</span><span class="bz-valor num">${esc(x.texto)}</span></${x.dados ? 'button' : 'div'}>`;
+  }).join('')}</div>`;
+}
+
+/** Uma coluna por volta, acima do zero quando perdeu tempo. itens: [{ n, valor, classe, dica, composto }]. O que passa do limite é cortado e leva o número. */
+export function colunasVolta(itens, limite, rotulo) {
+  return `<div class="colunas" role="group" aria-label="${esc(rotulo)}">${itens.map((x) => {
+    const h = (Math.min(Math.abs(x.valor), limite) / limite) * 100, passou = Math.abs(x.valor) > limite;
+    return `<button type="button" class="coluna ${x.classe}" data-volta="${x.n}" data-dica="${esc(x.dica)}" aria-label="${esc(x.dica)}"><span class="cima">${x.valor > 0 ? `${passou ? `<em>${esc(x.curto)}</em>` : ''}<i style="height:${h}%"></i>` : ''}</span><span class="baixo">${x.valor < 0 ? `<i style="height:${h}%"></i>` : ''}</span><b>${x.n}</b><i class="bolinha" style="background:${CORES_PNEU[x.composto] ?? '#999'}"></i></button>`;
+  }).join('')}</div>`;
+}
+
+/** Trocas de pneu na escala das voltas; várias linhas com o mesmo `total` se comparam de cima a baixo. */
+export function linhaStints(stints, total, texto = (s, n) => `${s.nome}, ${n} v`) {
+  return `<div class="stints" role="img" aria-label="${esc(stints.map((s) => `${s.nome} da volta ${s.de} à ${s.ate}`).join(', '))}">${stints.map((s) => {
+    const n = s.ate - s.de + 1;
+    return `<span title="${esc(`${s.nome}: volta ${s.de} à ${s.ate}`)}" style="width:${(n / total) * 100}%;background:${CORES_PNEU[s.composto] ?? '#999'}">${n / total > 0.2 ? esc(texto(s, n)) : n / total > 0.06 ? n : ''}</span>`;
+  }).join('')}</div>`;
+}
+
+/** Barra dividida em partes, com nome e porcentagem embaixo. itens: [{ nome, pct, cor }] */
+export function barraPartes(itens, rotulo) {
+  return `<div class="bp" role="img" aria-label="${esc(`${rotulo}: ${itens.map((x) => `${x.nome} ${Math.round(x.pct)}%`).join(', ')}`)}"><div class="bp-barra">${itens.map((x) => `<i style="flex:${Math.max(x.pct, 0.5)};background:${x.cor}"></i>`).join('')}</div><ul class="bp-legenda">${itens.map((x) => `<li><i style="background:${x.cor}"></i>${esc(x.nome)} <b class="num">${Math.round(x.pct)}%</b></li>`).join('')}</ul></div>`;
+}

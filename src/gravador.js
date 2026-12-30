@@ -5,12 +5,13 @@ import { INFRACOES, PUNICOES, ehCorrida, nomePiloto, nomePista, superficieFora }
 
 const COLUNAS_JOGADOR = [
   'd', 't', 'v', 'acel', 'freio', 'vol', 'marcha', 'rpm', 'x', 'z', 'gLat', 'gLon', 'asa', 'ers',
-  'escF', 'escT', 'desF', 'desT', 'fora', 'zebra', 'modo',
+  'escF', 'escT', 'desF', 'desT', 'fora', 'zebra', 'modo', 'gasto0', 'gasto1', 'gasto2', 'gasto3', // % de desgaste de cada roda
 ];
 const COLUNAS_RIVAL = ['d', 't', 'v', 'acel', 'freio', 'marcha'];
 const COLUNAS_LARGADA = ['t', 'v', 'acel', 'desT', 'pos', 'd'];
+const AMARELA_MINIMA = 1500; // ms: bandeira que pisca não atrapalha a volta
 const JANELA_LARGADA = 25000; // ms gravados a partir do apagar das luzes
-const CASAS = { d: 1, t: 0, v: 0, acel: 2, freio: 2, vol: 3, x: 2, z: 2, gLat: 2, gLon: 2, ers: 3, escF: 4, escT: 4, desF: 3, desT: 3 };
+const CASAS = { d: 1, t: 0, v: 0, acel: 2, freio: 2, vol: 3, x: 2, z: 2, gLat: 2, gLon: 2, ers: 3, escF: 4, escT: 4, desF: 3, desT: 3, gasto0: 2, gasto1: 2, gasto2: 2, gasto3: 2 };
 
 const novoBuffer = (colunas) => Object.fromEntries(colunas.map((c) => [c, []]));
 const arred = (x, casas = 0) => (x == null || !Number.isFinite(x) ? null : Number(x.toFixed(casas)));
@@ -170,7 +171,8 @@ export class Gravador extends EventEmitter {
       add(e.carro === eu ? 'ultrapassou' : 'ultrapassado', e.carro === eu ? `Passou ${nome(e.outro)}` : `Perdeu posição para ${nome(e.carro)}`);
     } else if (e.nome === 'SCAR' && e.fase === 0 && (e.tipo === 1 || e.tipo === 2)) {
       add('safetycar', e.tipo === 1 ? 'Safety car na pista' : 'Safety car virtual');
-    } else if (e.nome === 'RTMT' && e.carro === eu) add('abandono', 'Abandono');
+    } else if (e.nome === 'RTMT') add(...(e.carro === eu ? ['abandono', 'Abandono'] : ['outro', `${nome(e.carro)} abandonou`]));
+    else if (e.nome === 'PENA' && e.tipo === 4 && e.segundos > 0 && e.segundos !== 255 && this.carros[e.carro]) add('outro', `${nome(e.carro)} foi punido em ${e.segundos} s`);
     else if (e.nome === 'FLBK') add('flashback', 'Flashback usado');
     else if (e.nome === 'RDFL') add('bandeira', 'Bandeira vermelha');
     else if (e.nome === 'SEND') this.finalizar();
@@ -184,6 +186,15 @@ export class Gravador extends EventEmitter {
       posicao: r.posicao, grid: r.grid, pontos: r.pontos, voltas: r.voltas, paradas: r.paradas,
       tempoTotal: r.tempoTotal, melhorVolta: r.melhorVolta, penalidadeSeg: r.penalidadeSeg,
     };
+    this.sessao.classificacao = dados.carros.map((c, i) => c.posicao && {
+      i, pos: c.posicao, nome: i === this.jogador ? 'Você' : nomePiloto(this.carros[i]?.part, i), eu: i === this.jogador, grid: c.grid, voltas: c.voltas, paradas: c.paradas,
+      tempo: c.tempoTotal, melhor: c.melhorVolta, pena: c.penalidadeSeg, chegou: c.resultado === 3,
+    }).filter(Boolean).sort((a, b) => a.pos - b.pos);
+    const falta = ultimaVoltaQueFalta(this.sessao), linha = this.linhas.get(this.jogador);
+    if (falta && linha?.numVolta === falta.numero && !linha.terminou && this.eu.volta) {
+      this.#concluirJogador(linha, this.eu.volta, falta.tempo, voltaCompleta(linha.buffer.d, this.sessao.comprimento));
+      linha.terminou = this.acabou = true;
+    }
     this.finalizar();
   }
 
@@ -232,7 +243,7 @@ export class Gravador extends EventEmitter {
   #novaLinha(i, numVolta) {
     const linha = {
       numVolta, buffer: novoBuffer(i === this.jogador ? COLUNAS_JOGADOR : COLUNAS_RIVAL),
-      invalida: false, box: false, sc: false, garagem: false, flashback: false,
+      invalida: false, box: false, sc: false, garagem: false, flashback: false, amarelas: [],
     };
     if (i === this.jogador) {
       this.#desfazerVoltas(numVolta);
@@ -252,7 +263,8 @@ export class Gravador extends EventEmitter {
     const souEu = i === this.jogador;
     let linha = this.linhas.get(i);
     if (linha?.terminou) {
-      if (volta.resultado === 3) return;
+      // Depois da chegada, o que vier não é volta nova: abrir outra apagaria a última.
+      if (volta.resultado === 3 || (souEu && this.acabou)) return;
       linha = null;
     }
 
@@ -265,7 +277,7 @@ export class Gravador extends EventEmitter {
     } else if (linha && volta.numVolta !== linha.numVolta) linha = null;
 
     // Bandeirada: em alguns casos o número da volta não avança depois da última.
-    if (linha && volta.resultado === 3) {
+    if (linha && (volta.resultado === 3 || this.#zerouNaChegada(linha, volta))) {
       this.#concluir(i, linha, volta);
       linha.terminou = true;
       if (souEu && ehCorrida(this.sessao.tipo)) this.acabou = true;
@@ -283,6 +295,7 @@ export class Gravador extends EventEmitter {
       for (const c in b) b[c].length = n;
       // Box e safety car só valem se aconteceram antes do ponto para onde se voltou.
       for (const marca of ['box', 'sc']) if (linha[`${marca}Em`] >= volta.tempoAtual) { linha[marca] = false; linha[`${marca}Em`] = undefined; }
+      linha.amarelas = linha.amarelas.filter((a) => a.tIni < volta.tempoAtual).map((a) => ({ ...a, ate: Math.min(a.ate, volta.distancia), tFim: Math.min(a.tFim, volta.tempoAtual) }));
       if (souEu) { this.#desfazerEventos(volta); this.#avisarRetorno(volta); }
       if (n) linha.flashback = true;
       else { Object.assign(linha, { flashback: false, box: false, sc: false, garagem: false }); }
@@ -294,13 +307,30 @@ export class Gravador extends EventEmitter {
     if (this.info.safetyCar === 1 || this.info.safetyCar === 2) { if (!linha.sc) linha.scEm = volta.tempoAtual; linha.sc = true; }
     if (volta.distancia < 0 || (b.d.length && volta.distancia <= b.d[b.d.length - 1])) return;
 
+    if (souEu) this.#marcarAmarela(linha, volta);
     const amostra = { d: volta.distancia, t: volta.tempoAtual, v: tel.velocidade, acel: tel.acelerador, freio: tel.freio, marcha: tel.marcha };
     if (souEu) this.#completarAmostra(amostra, linha);
     for (const c in b) b[c].push(c in CASAS ? Number((amostra[c] ?? 0).toFixed(CASAS[c])) : amostra[c] ?? 0);
   }
 
+  /** Guarda em que trecho da volta havia bandeira amarela: o tempo perdido ali não é erro de pilotagem. */
+  #marcarAmarela(linha, volta) {
+    const aberta = linha.amarelas.find((a) => a.aberta);
+    if (this.eu.status?.bandeira !== 3) { if (aberta) aberta.aberta = false; return; }
+    if (aberta) Object.assign(aberta, { ate: volta.distancia, tFim: volta.tempoAtual });
+    else linha.amarelas.push({ de: volta.distancia, ate: volta.distancia, tIni: volta.tempoAtual, tFim: volta.tempoAtual, aberta: true });
+  }
+
+  /** Na última volta o cronômetro pode zerar antes de o jogo dizer que você terminou. */
+  #zerouNaChegada({ buffer: b, numVolta }, volta) {
+    const t = b.t.at(-1) ?? 0;
+    return ehCorrida(this.sessao.tipo) && numVolta === this.sessao.totalVoltas && volta.tempoAtual < t - 50
+      && voltaCompleta(b.d, this.info.comprimento) && Math.abs(volta.ultimaVolta - t) < 1500;
+  }
+
   #completarAmostra(a, linha) {
-    const { mov, tel, tel2, status } = this.eu;
+    const { mov, tel, tel2, status, danos } = this.eu;
+    if (danos) danos.desgaste.forEach((x, i) => { a[`gasto${i}`] = x; });
     const ex = this.movEx;
     a.vol = tel.volante;
     a.rpm = tel.rpm;
@@ -369,19 +399,27 @@ export class Gravador extends EventEmitter {
   }
 
   #concluirRival(i, linha, volta, tempo, completa) {
-    const { part, status } = this.carros[i];
+    const { part, status, danos } = this.carros[i];
     if (!tempo) return;
     const s = this.sessao;
     const r = (s.rivais[i] ??= { nome: nomePiloto(part, i), voltas: [] });
-    r.nome = nomePiloto(part, i);
+    const nomeAtual = nomePiloto(part, i);
+    // No online, quem entra pode ocupar o lugar de quem saiu: a melhor volta guardada era do outro.
+    if (r.nome !== nomeAtual) delete r.melhor;
+    r.nome = nomeAtual;
     r.ia = part?.ia === 1;
     this.ultimasRivais.set(i, { nome: r.nome, volta: linha.numVolta, tempo, buffer: linha.buffer, usavel: completa && !linha.box && !linha.sc && !linha.garagem });
     r.voltas = r.voltas.filter((v) => v.n < linha.numVolta);
     r.voltas.push({
       n: linha.numVolta, tempo, pos: volta.posicao, composto: status?.compostoVisual, idade: status?.idadePneu, box: linha.box, sc: linha.sc, completa,
+      desgaste: (danos && arred(Math.max(...danos.desgaste), 2)) || null, // zerado = telemetria restrita no online
     });
     r.radar = Math.max(r.radar ?? 0, arred(volta.velMaxRadar, 1) ?? 0);
     const limpa = completa && !linha.invalida && !linha.box && !linha.garagem && !(ehCorrida(s.tipo) && linha.numVolta === 1);
+    if (limpa && !s.contraRelogio && !linha.sc && tempo < (r.melhor?.tempo ?? Infinity)) {
+      r.melhor = { volta: linha.numVolta, tempo };
+      this.arm.salvarVolta(s.id, `carro${i}`, linha.buffer);
+    }
     if (limpa && tempo < this.melhorRival) {
       this.melhorRival = tempo;
       s.rivalMelhor = { nome: i === this.indicePB && s.contraRelogio ? 'Seu recorde (fantasma)' : r.nome, volta: linha.numVolta, tempo };
@@ -398,6 +436,7 @@ export class Gravador extends EventEmitter {
     const registro = {
       numero: linha.numVolta, tempo, s1, s2, s3: s1 && s2 ? tempo - s1 - s2 : 0,
       valida: !linha.invalida, completa, box: linha.box, garagem: linha.garagem, sc: linha.sc, flashback: linha.flashback,
+      amarelas: linha.amarelas.filter((a) => a.tFim - a.tIni >= AMARELA_MINIMA).map((a) => [Math.round(a.de), Math.round(a.ate)]),
       largada: ehCorrida(s.tipo) && linha.numVolta === 1,
       composto: linha.composto ?? status?.compostoVisual, idadePneu: linha.idadePneu ?? status?.idadePneu,
       desgasteIni: linha.desgasteIni?.map((x) => arred(x, 2)) ?? null,
@@ -487,6 +526,14 @@ export class Gravador extends EventEmitter {
     linha.idadePneu = status.idadePneu;
     if (danos && linha.desgasteIni && danos.desgaste[0] < linha.desgasteIni[0] - 1) linha.desgasteIni = danos.desgaste.slice();
   }
+}
+
+/** O resultado conta uma volta a mais do que as gravadas: o tempo dela sai do tempo total da corrida. */
+export function ultimaVoltaQueFalta({ voltas, resultado: r, totalVoltas }) {
+  if (!r?.tempoTotal || r.voltas !== totalVoltas || voltas.length !== r.voltas - 1 || voltas.some((v, i) => v.numero !== i + 1)) return null;
+  const tempo = Math.round(r.tempoTotal * 1000) - voltas.reduce((a, v) => a + v.tempo, 0);
+  const normal = Math.min(...voltas.map((v) => v.tempo));
+  return tempo > normal * 0.95 && tempo < normal * 2 ? { numero: r.voltas, tempo } : null;
 }
 
 function arredondarAcerto(a) {

@@ -20,13 +20,33 @@ export const CAMPOS = {
 };
 
 // Diferença de deriva dianteira − traseira (rad). Positivo = sai de frente. Ponto de partida, a calibrar com uso real.
-const SAI_DE_FRENTE = 0.02;
-const SAI_DE_TRASEIRA = -0.012;
+export const SAI_DE_FRENTE = 0.02;
+export const SAI_DE_TRASEIRA = -0.012;
 const JANELA_PNEU = [85, 105]; // °C no miolo, slicks
 
 export function acertoBase(pista, molhado) {
   const valores = ACERTOS_BASE[pista]?.[molhado ? 1 : 0];
   return valores ? Object.fromEntries(CAMPOS_BASE.map((c, i) => [c, valores[i]])) : null;
+}
+
+/**
+ * Adapta o ponto de partida às assistências ligadas e diz o que cada uma muda no acerto. Os limites são estimativas.
+ * @param aux { tracao, abs, cambio, freio, direcao }
+ * @returns { valores, itens: [{ nome, texto, campos }] }
+ */
+export function acertoParaAuxilios(base, aux = {}) {
+  const valores = base && { ...base }, itens = [];
+  const teto = (campo, max) => { if (!valores || !(valores[campo] > max)) return []; valores[campo] = max; return [campo]; };
+  const add = (nome, texto, campos = []) => itens.push({ nome, texto, campos });
+  if (aux.tracao === 0) add('Controle de tração desligado', 'Quem segura as rodas de trás é o seu pé. Um diferencial mais aberto ao acelerar deixa a saída de curva mais fácil de controlar.', teto('difAcelerando', 60));
+  else if (aux.tracao === 1) add('Controle de tração médio', 'O jogo só ajuda em parte: o diferencial ao acelerar fica um pouco mais aberto que o publicado.', teto('difAcelerando', 80));
+  else if (aux.tracao === 2) add('Controle de tração total', 'O jogo não deixa patinar, então dá para usar o diferencial mais fechado e ganhar tração.');
+  if (aux.abs === 0) add('ABS desligado', 'A roda trava se você pisar tudo. Menos pressão de freio dá margem para pisar forte sem travar.', teto('pressaoFreio', 95));
+  else if (aux.abs === 1) { if (valores) valores.pressaoFreio = 100; add('ABS ligado', 'A roda não trava: use 100% de pressão de freio.', ['pressaoFreio']); }
+  if (aux.freio > 0) add('Assistência de frenagem ligada', 'O jogo freia junto com você, então mexer no freio quase não muda nada. O app não sugere mudanças nos freios.');
+  if (aux.cambio === 3) add('Câmbio automático', 'O jogo escolhe a marcha. O app não cobra marcha errada, e as reduções dele pedem uma traseira firme: não abra demais o diferencial sem acelerar.');
+  if (aux.direcao === 1) add('Assistência de direção ligada', 'O jogo vira junto com você. As medidas de sair de frente e de traseira ficam menos confiáveis.');
+  return { valores, itens };
 }
 
 export const chaveAcerto = (a) => (a ? Object.keys(CAMPOS).map((c) => a[c]).join('|') : null);
@@ -38,7 +58,7 @@ const pct = (x) => Math.round(x * 100);
  * @param voltas voltas com o acerto em avaliação
  * @param medidas por volta, lista de { curva, medida } (medirCurva)
  */
-export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [] }) {
+export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [], auxilios = {} }) {
   if (!voltas.length) return { sugestoes: [], sintomas: [] };
   const sintomas = [];
   const propostas = [];
@@ -69,7 +89,8 @@ export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [] }) {
 
   const freadas = passagens.filter((p) => p.medida.freada !== null && p.medida.pressao > 0.4);
   const travadas = freadas.filter((p) => p.medida.trava > LIMITE_TRAVA).length / (freadas.length || 1);
-  if (freadas.length >= 5 && travadas > 0.2) {
+  // Com ABS ou frenagem assistida, quem controla o freio é o jogo: não há o que ajustar.
+  if (freadas.length >= 5 && travadas > 0.2 && auxilios.abs !== 1 && !auxilios.freio) {
     const txt = `Trava a dianteira em ${pct(travadas)}% das freadas fortes`;
     sintomas.push({ texto: 'Dianteira travando', valor: `${pct(travadas)}% das freadas fortes`, nivel: travadas > 0.4 ? 'alto' : 'medio' });
     propor('balancoFreio', -1, txt, 65);
@@ -77,10 +98,10 @@ export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [] }) {
   }
   const saidas = passagens.filter((p) => p.medida.vMin < 180);
   const patinadas = saidas.filter((p) => p.medida.patina > LIMITE_PATINA).length / (saidas.length || 1);
-  if (saidas.length >= 5 && patinadas > 0.25) {
+  if (saidas.length >= 5 && patinadas > 0.25 && auxilios.tracao !== 2) {
     const txt = `Patina em ${pct(patinadas)}% das saídas de curva`;
     sintomas.push({ texto: 'Traseira patinando', valor: `${pct(patinadas)}% das saídas`, nivel: patinadas > 0.5 ? 'alto' : 'medio' });
-    propor('difAcelerando', -10, txt, 65);
+    propor('difAcelerando', auxilios.tracao === 1 ? -5 : -10, txt, 65);
     propor('suspensaoTraseira', -2, txt, 35);
   }
 
@@ -125,6 +146,9 @@ export function sugerirAcerto({ voltas, medidas, acerto, radarRivais = [] }) {
       propor('asaDianteira', -2, 'Lento de reta', 45);
     }
   }
+
+  if (auxilios.abs === 1 && acerto?.pressaoFreio < 100) propor('pressaoFreio', 100 - acerto.pressaoFreio, 'Com o ABS ligado a roda não trava: use toda a pressão', 40);
+  if (auxilios.tracao === 2 && acerto?.difAcelerando < 70) propor('difAcelerando', 10, 'Com o controle de tração total, o diferencial mais fechado empurra melhor na saída', 30);
 
   return { sintomas, sugestoes: acerto ? consolidar(propostas, acerto) : [] };
 }

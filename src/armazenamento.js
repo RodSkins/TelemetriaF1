@@ -66,7 +66,7 @@ export class Armazenamento {
   }
 
   lerVolta(id, nome) {
-    if (!/^(\d+|rival|frente|tras|largada)$/.test(String(nome))) throw new Error('Volta inválida');
+    if (!/^(\d+|rival|frente|tras|largada|carro\d{1,2})$/.test(String(nome))) throw new Error('Volta inválida');
     try {
       return JSON.parse(gunzipSync(fs.readFileSync(path.join(this.#pasta(id), `volta-${nome}.json.gz`))));
     } catch (e) {

@@ -1,6 +1,8 @@
 // Compara voltas trecho a trecho e explica, em português, onde e por que se perde tempo.
 import { PASSO, descreverCurvas, saidasDePista } from './curvas.js';
+import { perdaPorDesgaste, tempoDoDesgaste } from './estrategia.js';
 import { explicar } from './leigo.js';
+import { ruidoTipico } from './aprendizado.js';
 import { desvio, mediana, seg } from './util.js';
 
 const m = (indices) => Math.round(indices * PASSO);
@@ -148,13 +150,14 @@ const SEM_CAUSA = {
   saida: ['Perde tempo na saída', 'Endireite o volante mais cedo e deixe o carro correr até a zebra de saída.'],
 };
 
-const tempoTrecho = (g, c) => g.t[c.segFim] - g.t[c.segIni];
+export const tempoTrecho = (g, c) => g.t[c.segFim] - g.t[c.segIni];
 
 /**
  * Compara uma volta com a referência. `refDe(curva)` permite usar uma referência diferente por
  * curva (volta ideal); por padrão é sempre a mesma volta.
+ * @param volta registro da volta: box, largada e safety car explicam tempo que não é erro de pilotagem
  */
-export function compararVoltas(g, ref, mapa, refDe = () => ref) {
+export function compararVoltas(g, ref, mapa, refDe = () => ref, volta = null) {
   const saidas = saidasDePista(g), sobre = descreverCurvas(mapa);
   const trechos = mapa.curvas.map((c) => {
     const r = refDe(c);
@@ -180,14 +183,46 @@ export function compararVoltas(g, ref, mapa, refDe = () => ref) {
     if (perda >= RELEVANTE && !causas.length) {
       const [fase, ms] = Object.entries(fases).sort((a, b) => b[1] - a[1])[0];
       const [titulo, acao] = SEM_CAUSA[fase];
-      causas.push({ peso: 10, codigo: `fase-${fase}`, titulo, detalhe: `${seg(ms)} s dos ${seg(perda)} s perdidos ficam nesta fase da curva.`, acao });
+      causas.push({ peso: 10, codigo: `fase-${fase}`, titulo, detalhe: ms < perda ? `${seg(ms)} s dos ${seg(perda)} s perdidos ficam nesta fase da curva.` : `Só nesta fase são ${seg(ms)} s; no resto da curva você recupera uma parte.`, acao });
     }
-    const t = { n: c.n, nome: c.nome, lado: c.lado, onde: sobre[c.n - 1]?.onde, perda, fases, causas, saiu: Boolean(saida) || veioDeFora, voce: resumir(mu), referencia: resumir(mr) };
+    const especial = perda >= RELEVANTE ? foraDoNormal(volta, c, mapa.curvas.length, perda, Boolean(saida) || veioDeFora) : null;
+    if (especial) causas.splice(0, causas.length, { peso: 2000, ...especial });
+    const t = { n: c.n, nome: c.nome, lado: c.lado, onde: sobre[c.n - 1]?.onde, perda, fases, especial: Boolean(especial), causas, saiu: Boolean(saida) || veioDeFora, voce: resumir(mu), referencia: resumir(mr) };
     for (const x of causas) x.simples = explicar(x, t, c);
     return t;
   });
   const reta = Math.round((g.t[mapa.reta.fim] - g.t[0]) - (ref.t[mapa.reta.fim] - ref.t[0]));
-  return { trechos, reta };
+  const pneu = descontarPneu(trechos, mapa, ref, volta);
+  return { trechos, reta, pneu };
+}
+
+/**
+ * Pneu gasto deixa a volta inteira mais lenta, e isso não é erro em curva nenhuma. Tira de cada trecho a perda que
+ * aparece em todos por igual, com folga maior quando ele está no fim: `propria` é o que sobra para o piloto. Devolve o que é do pneu, em ms.
+ */
+function descontarPneu(trechos, mapa, ref, volta) {
+  const duracao = mapa.curvas.map((c) => tempoTrecho(ref, c));
+  const normais = trechos.flatMap((t, i) => (t.especial || t.saiu ? [] : [t.perda / duracao[i]]));
+  const desgaste = volta?.desgasteFim && !volta.box ? Math.max(...volta.desgasteFim) : 0;
+  const total = duracao.reduce((a, b) => a + b, 0);
+  const taxa = normais.length >= 3 ? Math.max(0, Math.min(mediana(normais), perdaPorDesgaste(desgaste) / total)) : 0;
+  trechos.forEach((t, i) => { t.propria = Math.round(t.perda - taxa * duracao[i]); });
+  return Math.round(Math.min(taxa * total, tempoDoDesgaste(desgaste))); // o resto foi a volta toda mais lenta, mas não dá para culpar o pneu
+}
+
+export const naAmarela = (volta, c) => Boolean(volta?.amarelas?.some(([de, ate]) => de <= c.segFim * PASSO && ate >= c.segIni * PASSO));
+
+/** Tempo que não é culpa da pilotagem: box, largada, safety car e bandeira amarela. */
+function foraDoNormal(volta, c, curvas, perda, saiu) {
+  if (!volta) return null;
+  const { n } = c;
+  const nada = 'Nada a corrigir aqui: esta volta não serve para avaliar a curva.';
+  if (volta.sc) return { codigo: 'sc', titulo: 'Safety car na pista', detalhe: 'Todos andam devagar atrás dele.', acao: nada };
+  if (volta.box && perda >= 400 && n >= curvas - 1) return { codigo: 'box', titulo: 'Entrada no box', detalhe: 'O tempo vem do limite de velocidade e da parada.', acao: nada };
+  if (volta.box && perda >= 400 && n <= 2) return { codigo: 'box', titulo: 'Saída do box', detalhe: 'O carro sai do limite de velocidade com pneu frio.', acao: nada };
+  if (volta.largada && n <= 2) return { codigo: 'largada', titulo: 'Largada', detalhe: 'O carro parte parado e com o pelotão junto.', acao: nada };
+  if (!saiu && naAmarela(volta, c)) return { codigo: 'amarela', titulo: 'Bandeira amarela', detalhe: 'Havia bandeira amarela neste trecho: tirar o pé aqui é o certo.', acao: nada };
+  return null;
 }
 
 function resumir(x) {
@@ -209,46 +244,80 @@ export function voltaIdeal(grades, mapa) {
   return { tempo: Math.round(total), refDe: (c) => melhores.get(c.n) };
 }
 
-/** Ranking de curvas a melhorar, juntando várias voltas para separar vício de erro isolado. */
-export function prioridades(comparacoes, mapa) {
+const PERDA_QUE_CONTA = 60; // ms: a partir daqui a passagem conta como erro na curva
+const VALE_FALAR = 100; // ms: abaixo disso não compensa ocupar o rádio
+const ERRO_GRANDE = 300; // ms além do normal do piloto naquela curva: foi um erro daquela volta
+
+/**
+ * Ranking de curvas a melhorar, juntando várias voltas para separar vício de erro isolado.
+ * `constante`: a perda aparece em pelo menos metade das voltas. `pontuais`: voltas em que você perdeu bem mais que o seu normal ali.
+ * @param numeros número da volta de cada comparação
+ */
+export function prioridades(comparacoes, mapa, numeros = []) {
   return mapa.curvas.map((c, i) => {
-    const todos = comparacoes.map((x) => x.trechos[i]);
+    const passagens = comparacoes.map((x, k) => ({ volta: numeros[k] ?? k + 1, ...x.trechos[i] })), livres = passagens.filter((t) => t.causas[0]?.codigo !== 'amarela');
+    const todos = livres.length ? livres : passagens;
     const limpos = todos.filter((t) => !t.saiu);
     // Uma saída isolada é acidente, não vício: só entra na conta quando se repete.
     const trechos = limpos.length && todos.length - limpos.length < 2 ? limpos : todos;
-    const perdas = trechos.map((t) => t.perda);
+    const perdas = trechos.map((t) => t.propria);
+    const perda = Math.round(mediana(perdas));
     const contagem = new Map();
     for (const t of trechos) t.causas.slice(0, 2).forEach((causa, ordem) => {
-      const atual = contagem.get(causa.codigo) ?? { vezes: 0, peso: 0, exemplo: causa, perda: -Infinity };
+      const atual = contagem.get(causa.codigo) ?? { vezes: 0, peso: 0, exemplo: causa, longe: Infinity };
       atual.vezes++;
       atual.peso += ordem ? 1 : 2;
-      if (t.perda > atual.perda) Object.assign(atual, { exemplo: causa, perda: t.perda });
+      // O exemplo mostrado é o da passagem mais parecida com o normal, não o da pior: um erro isolado não descreve o hábito.
+      const longe = Math.abs(t.propria - perda);
+      if (longe < atual.longe) Object.assign(atual, { exemplo: causa, longe });
       contagem.set(causa.codigo, atual);
     });
-    const [principal] = [...contagem.values()].sort((a, b) => b.peso - a.peso || b.perda - a.perda);
-    const perda = Math.round(mediana(perdas));
+    const [principal] = [...contagem.values()].sort((a, b) => b.peso - a.peso || a.longe - b.longe);
     const variacao = Math.round(desvio(perdas));
+    const repetiu = perdas.filter((p) => p >= PERDA_QUE_CONTA).length;
     return {
-      n: c.n, nome: c.nome, lado: c.lado, perda, variacao, voltas: perdas.length,
+      n: c.n, nome: c.nome, lado: c.lado, perda, variacao, ruido: Math.round(ruidoTipico(perdas)), voltas: perdas.length, repetiu,
+      constante: perdas.length >= 3 && repetiu >= perdas.length / 2,
+      pontuais: todos.length < 3 ? [] : todos.filter((t) => t.propria - Math.max(0, perda) >= ERRO_GRANDE).map((t) => ({ volta: t.volta, perda: t.propria - Math.max(0, perda), codigo: t.causas[0]?.codigo ?? null, titulo: t.causas[0]?.titulo ?? null })),
       causa: principal ? { ...principal.exemplo, vezes: principal.vezes } : null,
       inconstante: perdas.length >= 3 && variacao > 120 && variacao > perda,
     };
   }).sort((a, b) => b.perda - a.perda);
 }
 
-/** Frases curtas para o rádio: no máximo três, só o que vale a pena. `simples` = para quem não conhece os termos nem os números das curvas. */
-export function resumoRadio(volta, comparacao, referencia, simples = false) {
+/**
+ * O que é hábito e o que foi só desta volta, pelas últimas passagens em cada curva.
+ * @param comparacoes das voltas recentes, a última é a de agora
+ * @returns Map curva -> { vezes, de }
+ */
+export function habitos(comparacoes) {
+  const recentes = comparacoes.slice(-4), mapa = new Map();
+  for (const t of recentes.at(-1)?.trechos ?? []) mapa.set(t.n, { vezes: recentes.filter((x) => x.trechos.find((y) => y.n === t.n)?.propria >= PERDA_QUE_CONTA).length, de: recentes.length });
+  return mapa;
+}
+
+/** Frases curtas para o rádio: no máximo três, só o que vale a pena. `simples` = para quem não conhece os termos nem os números das curvas.
+ * `vezes` = saída de habitos(): com ela, o que se repete vem primeiro e o deslize de uma volta só não vira conselho.
+ * `evitar` = curvas de que ele acabou de falar.
+ * `confiancas` = Map curva -> confiança: o que pode ser só acaso não vira conselho. */
+export function resumoRadio(volta, comparacao, referencia, simples = false, vezes = null, evitar = new Set(), confiancas = null) {
   const frases = [];
   const dif = volta.tempo - referencia.tempo;
-  frases.push(dif <= 0 ? 'Volta mais rápida que a referência. Muito bom.' : `Volta ${seg(dif, 1)} segundos acima da referência.`);
-  const piores = comparacao.trechos.filter((t) => t.perda >= 60 && t.causas.length).sort((a, b) => b.perda - a.perda).slice(0, 2);
+  const dePneu = comparacao.pneu >= 500 && dif > 0 ? `, ${seg(Math.min(dif, comparacao.pneu), 1)} por causa do pneu gasto` : '';
+  frases.push(dif <= 0 ? 'Volta mais rápida que a referência. Muito bom.' : `Volta ${seg(dif, 1)} segundos acima da referência${dePneu}.`);
   const saiu = (t) => t.causas[0].codigo === 'fora';
+  const h = (t) => vezes?.get(t.n);
+  const repete = (t) => !h(t) || h(t).de < 3 || h(t).vezes >= h(t).de - 1;
+  const comPerda = comparacao.trechos.map((t) => ({ ...t, perda: t.propria ?? t.perda })).filter((t) => t.perda >= VALE_FALAR && t.causas.length && !t.especial && t.causas[0].codigo !== 'recuperando').sort((a, b) => b.perda - a.perda);
+  const piores = comPerda.filter((t) => saiu(t) || (repete(t) && !evitar.has(t.n) && confiancas?.get(t.n) !== 'baixa')).slice(0, 2);
+  const deslize = comPerda.find((t) => !repete(t) && !saiu(t) && t.perda >= ERRO_GRANDE);
   piores.sort((a, b) => saiu(b) - saiu(a));
   for (const t of piores) {
     const c = t.causas[0], qual = simples ? `${t.nome}, à ${t.lado}, ${t.onde}` : t.nome;
     const fazer = simples ? c.simples.curto : c.acao.split(/[.:]/)[0];
     frases.push(saiu(t) ? `Você saiu da pista. ${qual}: perdeu ${seg(t.perda, 1)} segundos.${c.motivo ? ` Motivo provável: ${c.motivo.toLowerCase()}.` : ''} ${fazer}.`
-      : `${qual}: perdeu ${seg(t.perda, 1)} segundos. ${c.titulo}. ${fazer}.`);
+      : `${qual}: perdeu ${seg(t.perda, 1)} segundos${h(t)?.de >= 3 ? `, e já são ${h(t).vezes} das últimas ${h(t).de} voltas` : ''}. ${c.titulo}. ${fazer}.`);
   }
+  if (deslize && piores.length < 2) frases.push(`${deslize.nome}: perdeu ${seg(deslize.perda, 1)} segundos só nesta volta. Foi um deslize, siga no seu normal.`);
   return frases;
 }

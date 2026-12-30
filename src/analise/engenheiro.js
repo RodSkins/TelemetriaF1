@@ -24,8 +24,9 @@ export class Engenheiro {
       if (!mudou || (!urgente && e.numVolta - d.em < 2)) return [];
     }
     this.planoDito = novo;
+    const volta = p && !p.clima && e.plano.retorno ? ` ${e.plano.retorno}` : '';
     const oque = !p ? 'vá até o fim sem parar' : `pare ${p.volta === e.numVolta ? 'nesta volta' : `na volta ${p.volta}`} e coloque ${p.nome.toLowerCase()}`;
-    return [{ nivel: d && urgente ? 'alto' : 'info', tema: 'estrategia', texto: `${d ? 'Mudança de plano' : 'Plano'}: ${oque}.${motivo ? ` Motivo: ${motivo}.` : d ? ' Recalculei com o ritmo e o desgaste de agora.' : ''}` }];
+    return [{ nivel: d && urgente ? 'alto' : 'info', tema: 'estrategia', texto: `${d ? 'Mudança de plano' : 'Plano'}: ${oque}.${motivo ? ` Motivo: ${motivo}.` : d ? ' Recalculei com o ritmo e o desgaste de agora.' : ''}${volta}` }];
   }
 
   /** Só fala da bandeira que dura, e só anuncia a verde se a amarela foi dita. */
@@ -136,7 +137,10 @@ export class Engenheiro {
     const parada = e.plano?.paradas[0];
     // A parada por causa da chuva espera a chuva: antes disso é só previsão.
     if (parada && !parada.clima && parada.volta === e.numVolta && e.distancia > e.comprimento * 0.6 && !saida.some((m) => /pare nesta volta/.test(m.texto))) {
-      dizer(`box-${e.numVolta}`, 'estrategia', `Box nesta volta: coloque ${parada.nome.toLowerCase()}.${e.plano.motivo ? ` Motivo: ${e.plano.motivo}.` : ''}`, 'alto');
+      dizer(`box-${e.numVolta}`, 'estrategia', `Box nesta volta: coloque ${parada.nome.toLowerCase()}.${e.plano.motivo ? ` Motivo: ${e.plano.motivo}.` : ''}${e.plano.retorno ? ` ${e.plano.retorno}` : ''}`, 'alto');
+    }
+    if (e.plano && !parada && e.plano.desgasteFim >= 72 && e.totalVoltas - e.numVolta >= 2) {
+      dizer(`poupar-${e.paradas}`, 'pneus', `Este pneu deve terminar com cerca de ${e.plano.desgasteFim}% de desgaste. Poupe: saia das curvas com o acelerador mais suave e evite travar as rodas.`);
     }
     if (e.guia?.texto) saida.push(...this.#modoDaBateria(e));
     if (e.corrida && e.carros && a.carros) saida.push(...this.#rivais(e, a));
@@ -272,7 +276,7 @@ export function relatorio(tipo, d) {
       const f = [`Pare na volta ${p.paradas[0].volta} e coloque ${p.paradas[0].nome.toLowerCase()}.`];
       if (p.motivo) f.push(`Motivo: ${p.motivo}.`);
       if (e.janela && e.janela.de !== e.janela.ate) f.push(`A janela vai da volta ${e.janela.de} à ${e.janela.ate}.`);
-      if (e.seParar) f.push(`Parando agora, você volta em P${e.seParar.posicao}.`);
+      if (e.retorno) f.push(e.retorno.frase);
       if (e.undercut?.[0]) f.push(e.undercut[0].texto);
       return f;
     }

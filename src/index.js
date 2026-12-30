@@ -60,10 +60,13 @@ gravador.on('volta', ({ sessao, volta }) => {
     try {
       const debrief = servico.debrief(sessao, volta);
       web.enviar('volta', { sessaoId: sessao.id, volta: volta.numero, debrief });
+      const pneu = servico.recadoPneu(sessao, volta);
+      if (pneu) web.enviar('radio', { mensagens: [pneu] });
     } catch (e) { console.error('Falha ao analisar a volta:', e); }
   });
 });
 gravador.on('botao', (n) => {
+  if (n === RELATORIOS.length + 1) return web.enviar('perfil', {}); // o painel guarda o perfil e passa para o próximo
   const tipo = RELATORIOS[n - 1];
   if (tipo) web.enviar('radio', { mensagens: servico.relatorio(tipo).map((texto) => ({ nivel: 'info', texto })), pedido: true });
 });

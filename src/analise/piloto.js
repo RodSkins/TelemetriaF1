@@ -59,7 +59,7 @@ export function nivelIA(sessao, minhasLimpas, corrida) {
   // Tempo que o meio do pelotão deve fazer em cada nível, para comparar com o seu.
   const niveis = atual === null ? [] : [...new Set([atual - 10, atual, sugerido, atual + 10].filter((n) => n >= 0 && n <= 110))].sort((a, b) => a - b);
   return {
-    atual, sugerido, passo, meu: Math.round(meu), meio: Math.round(deles), previsao: niveis.map((n) => ({ nivel: n, tempo: Math.round(deles * (1 - (n - atual) * POR_PONTO)) })), diferenca: Math.round(deles - meu), pontos, carros: ias.length,
+    atual, sugerido, passo, meu: Math.round(meu), meio: Math.round(deles), previsao: niveis.map((n) => ({ nivel: n, tempo: Math.round(deles * (1 - (n - atual) * POR_PONTO)) })), diferenca: Math.round(deles - meu), pontos, carros: ias.length, confianca: minhasLimpas.length >= (corrida ? 8 : 5) && ias.length >= 10 ? 'alta' : minhasLimpas.length >= (corrida ? 5 : 3) ? 'media' : 'baixa',
     medida: corrida ? 'ritmo de corrida (mediana das voltas limpas)' : 'melhor volta',
   };
 }

@@ -1,14 +1,20 @@
 // Estratégia de paradas: escolhe pneus e voltas de parada que minimizam o tempo total restante.
-import { CLIMAS, ehCorrida, ehPneuDeChuva, nomeComposto } from '../constantes.js';
+import { CLIMAS, ehCorrida, ehPneuDeChuva, nomeComposto, nomePiloto } from '../constantes.js';
 import { limitar, media, mediana } from './util.js';
 
 export const PERDA_BOX_PADRAO = 22000; // ms, usada só enquanto não há paradas medidas na sessão
 const MS_POR_KG = 30; // efeito do peso do combustível por volta
-const RITMO_PADRAO = { 16: -600, 17: 0, 18: 500, 7: 0, 8: 0 };
-const VIDA_PADRAO = { 16: 0.32, 17: 0.45, 18: 0.6, 7: 0.6, 8: 0.7 }; // fração da corrida
-const MS_POR_ASA = 15; // perda por volta para cada 1% de dano na asa dianteira (estimativa)
+// ms por volta em relação ao médio novo. Macio conferido com os adversários de uma corrida real (−0,7 s); o duro ficou entre 0 e 0,5 s.
+export const RITMO_PADRAO = { 16: -600, 17: 0, 18: 350, 7: 0, 8: 0 };
+// % de desgaste por volta da roda mais gasta, numa corrida de 25%. Médio e macio medidos em corridas reais (5,1 e 7,3); os outros, na mesma proporção.
+const DESGASTE_PADRAO = { 16: 7.3, 17: 5.1, 18: 3.8, 7: 3.8, 8: 3.3 };
+const VOLTAS_25 = 15;
+export const MS_POR_DESGASTE = 30; // ms por volta para cada 1% de desgaste, enquanto o piloto não tem o seu número medido
+const LIMITE_DESGASTE = 60; // %: daqui em diante o ritmo cai cada vez mais rápido
+export const DESGASTE_CRITICO = 75; // %: risco de furo
+const MS_POR_ASA = 20; // perda por volta para cada 1% de dano na asa dianteira (estimativa)
+const MS_POR_VOLTA_ADIANTADA = 150; // entre voltas quase iguais, espera: sobra chance de safety car e o último pneu termina mais inteiro
 const REPARO_ASA = 5000; // ms a mais na parada que troca a asa (estimativa)
-const PERDA_FIM_DE_VIDA = 1500; // ms/volta acumulados quando o pneu chega ao fim da vida útil
 
 /** Quanto cada parada custou de verdade: excesso da volta de entrada + volta de saída sobre o ritmo do carro. */
 export function medirPerdaBox(sessao) {
@@ -60,40 +66,56 @@ export function medirDegradacao(voltas) {
   return saida;
 }
 
+/** Quanto cada composto gasta por volta (% da roda mais gasta), só com voltas em que o pneu não foi trocado. */
+export function medirDesgaste(voltas, ultimas = Infinity) {
+  const taxas = {};
+  for (const v of voltas) {
+    if (!v.completa || v.box || v.sc || v.garagem || !v.desgasteIni || !v.desgasteFim) continue;
+    const t = Math.max(...v.desgasteFim.map((x, i) => x - v.desgasteIni[i]));
+    if (t > 0.2) (taxas[v.composto] ??= []).push(t);
+  }
+  return Object.fromEntries(Object.entries(taxas).map(([c, l]) => [c, Number(mediana(l.slice(-Math.min(ultimas, l.length))).toFixed(2))]));
+}
+
+/**
+ * Desgaste por volta de um composto: o medido hoje; senão, o de outro composto de hoje na proporção normal entre eles;
+ * senão, o de corridas anteriores do mesmo tamanho; senão, a tabela.
+ */
+export function desgastePorVolta(composto, medido = {}, anterior = {}, distancia = VOLTAS_25) {
+  if (medido[composto]) return medido[composto];
+  for (const base of [medido, anterior]) {
+    if (base[composto]) return base[composto];
+    const outro = Object.keys(base).find((c) => ehPneuDeChuva(Number(c)) === ehPneuDeChuva(composto));
+    if (outro) return base[outro] * (DESGASTE_PADRAO[composto] / DESGASTE_PADRAO[outro]);
+  }
+  // Corrida mais longa gasta menos por volta: o jogo ajusta o desgaste à distância.
+  return (DESGASTE_PADRAO[composto] ?? 5) * Math.sqrt(VOLTAS_25 / Math.max(VOLTAS_25, distancia));
+}
+
+/** Tempo perdido em uma volta que termina com `d`% de desgaste (ms). */
+export function perdaPorDesgaste(d, gasto = 0, msPor = MS_POR_DESGASTE) {
+  return msPor * (d - gasto / 2) + 10 * Math.max(0, d - LIMITE_DESGASTE) ** 2 + 500 * Math.max(0, d - DESGASTE_CRITICO);
+}
+
 /** Jogos de pneus que podem ser usados, do melhor para o pior dentro de cada composto. */
-function pneusDisponiveis({ jogosPneus, distancia, degradacao, molhado }) {
+function pneusDisponiveis({ jogosPneus, molhado, taxaDe, ritmoPneu }) {
   const porComposto = {};
   const serve = (c) => ehPneuDeChuva(c) === molhado;
   const reais = (jogosPneus ?? []).filter((j) => j.disponivel && !j.montado && j.compostoVisual && serve(j.compostoVisual));
-  // deltaMs vem do jogo em relação ao pneu montado agora; se vier tudo igual, não foi preenchido.
-  const relativo = new Set(reais.map((j) => j.deltaMs)).size > 1;
-  if (reais.length) {
-    for (const j of reais) {
-      (porComposto[j.compostoVisual] ??= []).push({
-        composto: j.compostoVisual, desgaste: j.desgaste, vida: Math.max(1, Math.min(j.vidaRestante || j.vidaUtil, j.vidaUtil || 99)),
-        vidaUtil: j.vidaUtil || 1, ritmo: relativo ? j.deltaMs : RITMO_PADRAO[j.compostoVisual] ?? 0,
-      });
-    }
-  } else {
-    for (const c of molhado ? [7, 8] : [16, 17, 18]) {
-      const vida = Math.max(2, Math.round(VIDA_PADRAO[c] * distancia));
-      porComposto[c] = [0, 1].map(() => ({ composto: c, desgaste: 0, vida, vidaUtil: vida, ritmo: RITMO_PADRAO[c] }));
-    }
-  }
+  // A vida útil e o ganho por volta que o jogo informa são otimistas demais: valem o desgaste medido e a tabela de ritmo.
+  if (reais.length) for (const j of reais) (porComposto[j.compostoVisual] ??= []).push({ composto: j.compostoVisual, desgaste: j.desgaste ?? 0 });
+  else for (const c of molhado ? [7, 8] : [16, 17, 18]) porComposto[c] = [0, 1].map(() => ({ composto: c, desgaste: 0 }));
   for (const lista of Object.values(porComposto)) {
-    lista.sort((a, b) => a.desgaste - b.desgaste || a.ritmo - b.ritmo);
-    for (const j of lista) j.taxa = degradacao[j.composto]?.taxa ?? PERDA_FIM_DE_VIDA / j.vidaUtil;
+    lista.sort((a, b) => a.desgaste - b.desgaste);
+    for (const j of lista) Object.assign(j, { ritmo: ritmoPneu[j.composto] ?? 0, taxa: taxaDe(j.composto) });
   }
-  return { disponiveis: porComposto, relativo };
+  return porComposto;
 }
 
-/** custo[n] = tempo perdido em um stint de n voltas em relação ao pneu ideal sem desgaste. */
-function custoStint({ ritmo, taxa, vida }, idadeInicial, max) {
+/** custo[n] = tempo perdido em um stint de n voltas em relação ao médio novo e sem desgaste. */
+function custoStint({ ritmo, taxa, desgaste }, max, msPor) {
   const custo = [0];
-  for (let i = 1; i <= max; i++) {
-    const alem = Math.max(0, i - vida);
-    custo.push(custo[i - 1] + ritmo + taxa * (idadeInicial + i - 1) + 250 * alem * alem);
-  }
+  for (let i = 1; i <= max; i++) custo.push(custo[i - 1] + ritmo + perdaPorDesgaste(desgaste + taxa * i, taxa, msPor));
   return custo;
 }
 
@@ -101,21 +123,23 @@ function custoStint({ ritmo, taxa, vida }, idadeInicial, max) {
  * @param perdaPrimeira custo da parada feita já nesta volta, quando é diferente do normal (safety car)
  * @param danoAsa % de dano na asa dianteira: atrasa o carro até a primeira parada, que troca a peça
  * @param distancia voltas da corrida inteira, quando `totalVoltas` é só um trecho dela
+ * @param atual { composto, idade, desgaste } pneu montado; sem o desgaste, vale a idade
+ * @param desgaste, desgasteAnterior % por volta de cada composto, medidos hoje e em corridas do mesmo tamanho
+ * @param ritmoPneu ms por volta de cada composto contra o médio, aprendido nas corridas guardadas
+ * @param trafego função volta -> ms perdidos atrás de outros carros se a primeira parada for nela
  * @returns planos ordenados do mais rápido para o mais lento, cada um com as paradas (volta em que entra no box)
  */
-export function planejar({ totalVoltas, voltasFeitas, atual, jogosPneus, degradacao = {}, perdaBox, exigeDois, usados = [], molhado = false, maxParadas = 3, sequencia = null, primeiraParada = null, perdaPrimeira = null, danoAsa = 0, distancia = totalVoltas }) {
+export function planejar({ totalVoltas, voltasFeitas, atual, jogosPneus, desgaste = {}, desgasteAnterior = {}, msPorDesgaste = MS_POR_DESGASTE, ritmoPneu = RITMO_PADRAO, perdaBox, exigeDois, usados = [], molhado = false, maxParadas = 3, sequencia = null, primeiraParada = null, perdaPrimeira = null, danoAsa = 0, trafego = null, distancia = totalVoltas }) {
   const restam = totalVoltas - voltasFeitas;
   if (restam < 1) return [];
-  const { disponiveis, relativo } = pneusDisponiveis({ jogosPneus, distancia, degradacao, molhado });
+  const taxaDe = (c) => desgastePorVolta(c, desgaste, desgasteAnterior, distancia);
+  const disponiveis = pneusDisponiveis({ jogosPneus, molhado, taxaDe, ritmoPneu });
   const compostos = Object.keys(disponiveis).map(Number);
-  const vidaPadrao = Math.max(2, (VIDA_PADRAO[atual.composto] ?? 0.45) * distancia);
-  const taxaAtual = degradacao[atual.composto]?.taxa ?? PERDA_FIM_DE_VIDA / (atual.vidaUtil || vidaPadrao);
-  const custoAtual = custoStint({
-    ritmo: (relativo ? 0 : RITMO_PADRAO[atual.composto] ?? 0) + danoAsa * MS_POR_ASA, taxa: taxaAtual, vida: atual.vida ?? Math.max(1, vidaPadrao - atual.idade),
-  }, relativo ? 0 : atual.idade, restam);
+  const pneuAtual = { taxa: taxaDe(atual.composto), desgaste: atual.desgaste ?? atual.idade * taxaDe(atual.composto) };
+  const custoAtual = custoStint({ ...pneuAtual, ritmo: (ritmoPneu[atual.composto] ?? 0) + danoAsa * MS_POR_ASA }, restam, msPorDesgaste);
   const custos = new Map();
   const custoDe = (jogo) => {
-    if (!custos.has(jogo)) custos.set(jogo, custoStint(jogo, 0, restam));
+    if (!custos.has(jogo)) custos.set(jogo, custoStint(jogo, restam, msPorDesgaste));
     return custos.get(jogo);
   };
   // Com pneu errado para o clima, ficar na pista não é opção: força a parada já.
@@ -142,7 +166,7 @@ export function planejar({ totalVoltas, voltasFeitas, atual, jogosPneus, degrada
         for (let n = 1; n < l; n++) {
           const ant = melhor[l - n];
           if (!ant) continue;
-          const box = (i === 0 && l - n === 1 && perdaPrimeira !== null ? perdaPrimeira : perdaBox) + (i === 0 && danoAsa ? REPARO_ASA : 0);
+          const box = (i === 0 && l - n === 1 && perdaPrimeira !== null ? perdaPrimeira : perdaBox) + (i === 0 && danoAsa ? REPARO_ASA : 0) + (i === 0 ? (trafego?.(voltasFeitas + l - n) ?? 0) + MS_POR_VOLTA_ADIANTADA * (restam - (l - n)) : 0);
           const total = ant.custo + box + c[n];
           if (!prox[l] || total < prox[l].custo) prox[l] = { custo: total, cortes: [...ant.cortes, l - n] };
         }
@@ -154,6 +178,7 @@ export function planejar({ totalVoltas, voltasFeitas, atual, jogosPneus, degrada
     planos.push({
       custo: Math.round(fim.custo),
       paradas: fim.cortes.map((l, i) => ({ volta: voltasFeitas + l, composto: seq[i], nome: nomeComposto(seq[i]), usado: jogos[i].desgaste > 3 })),
+      pneus: [pneuAtual, ...jogos],
     });
   };
   const gerar = (seq) => {
@@ -169,10 +194,22 @@ export function planejar({ totalVoltas, voltasFeitas, atual, jogosPneus, degrada
     const chave = p.paradas.map((x) => x.composto).sort().join();
     return !vistos.has(chave) && vistos.add(chave);
   }).slice(0, 4);
-  return unicos.map((p) => ({
+  return unicos.map(({ pneus, ...p }) => ({
     ...p, diferenca: p.custo - unicos[0].custo,
-    stints: montarStints(p.paradas, atual.composto, voltasFeitas, totalVoltas),
+    stints: montarStints(p.paradas, atual.composto, voltasFeitas, totalVoltas).map((x, i) => ({ ...x, desgaste: Math.min(100, Math.round(pneus[i].desgaste + pneus[i].taxa * (x.ate - x.de + 1))) })),
   }));
+}
+
+/** Só o tempo que o desgaste custa numa volta (ms), sem a multa de risco que `perdaPorDesgaste` soma para o plano evitar pneu no fim. */
+export const tempoDoDesgaste = (d) => MS_POR_DESGASTE * d;
+
+/** Tempo de pneu e box de uma estratégia qualquer desde a largada (ms), sem trânsito nem risco. Serve para comparar a que foi feita com a ideal. */
+export function custoDoPlano({ totalVoltas, composto, paradas, desgaste = {}, desgasteAnterior = {}, ritmoPneu = RITMO_PADRAO, perdaBox }) {
+  const limites = [0, ...paradas.map((p) => p.volta), totalVoltas], usados = [composto, ...paradas.map((p) => p.composto)];
+  return usados.reduce((soma, c, i) => {
+    const n = limites[i + 1] - limites[i], taxa = desgastePorVolta(c, desgaste, desgasteAnterior, totalVoltas);
+    return soma + n * (ritmoPneu[c] ?? 0) + tempoDoDesgaste((taxa * n * n) / 2);
+  }, paradas.length * perdaBox);
 }
 
 /**
@@ -189,9 +226,8 @@ export function planejarComMudanca(args, { volta, clima }) {
     const jogo = jogosPneus?.filter((j) => j.disponivel && !j.montado && j.compostoVisual === composto).sort((a, b) => a.desgaste - b.desgaste)[0];
     // Lista sem nenhum pneu desse tipo é lista incompleta, não falta de pneu (mesma regra de pneusDisponiveis).
     if (!jogo && jogosPneus?.some((j) => ehPneuDeChuva(j.compostoVisual) === molhado)) return null;
-    const [p] = planejar({ ...args, voltasFeitas: volta, molhado, exigeDois: false, perdaPrimeira: null, danoAsa: 0, distancia: totalVoltas, jogosPneus: jogosPneus?.filter((j) => j !== jogo), atual: { composto, idade: 0, vidaUtil: jogo?.vidaUtil, vida: jogo?.vidaRestante || undefined } });
-    // Sem o pneu atual como medida, o ritmo entre compostos vem da tabela padrão.
-    return p && { composto, custo: p.custo + (jogosPneus?.length ? (RITMO_PADRAO[composto] ?? 0) * (totalVoltas - volta) : 0), paradas: p.paradas, usado: (jogo?.desgaste ?? 0) > 3 };
+    const [p] = planejar({ ...args, voltasFeitas: volta, molhado, exigeDois: false, perdaPrimeira: null, danoAsa: 0, distancia: totalVoltas, trafego: null, jogosPneus: jogosPneus?.filter((j) => j !== jogo), atual: { composto, idade: 0, desgaste: jogo?.desgaste ?? 0 } });
+    return p && { composto, custo: p.custo, paradas: p.paradas, usado: (jogo?.desgaste ?? 0) > 3 };
   }).filter(Boolean).sort((a, b) => a.custo - b.custo)[0];
   if (!antes || !depois) return null;
   const paradas = [...antes.paradas, { volta, composto: depois.composto, nome: nomeComposto(depois.composto), usado: depois.usado, clima: true }, ...depois.paradas];
@@ -206,6 +242,15 @@ function montarStints(paradas, compostoAtual, feitas, total) {
   });
 }
 
+/** Entre quem o carro cai. `gap` em ms: positivo = está à sua frente. */
+function vizinhosNaVolta(lista) {
+  const frente = lista.filter((c) => c.gap > 0).sort((a, b) => a.gap - b.gap), tras = lista.filter((c) => c.gap <= 0).sort((a, b) => b.gap - a.gap);
+  return {
+    posicao: frente.length + 1, trafego: frente.length > 0 && frente[0].gap < 2000,
+    atras: frente[0]?.nome ?? null, folga: frente[0] ? Math.round(frente[0].gap) : null, seguido: tras[0]?.nome ?? null, folgaTras: tras[0] ? Math.round(-tras[0].gap) : null,
+  };
+}
+
 /** Onde o carro voltaria se parasse agora. */
 export function posicaoAposParada(carros, eu, perdaBox) {
   const meu = carros[eu];
@@ -213,9 +258,7 @@ export function posicaoAposParada(carros, eu, perdaBox) {
   const gap = (v) => v.liderMin * 60000 + v.liderMs;
   const alvo = gap(meu.volta) + perdaBox;
   const ativos = carros.filter((c, i) => i !== eu && c?.volta?.resultado === 2);
-  const aFrente = ativos.filter((c) => gap(c.volta) < alvo);
-  const vizinho = aFrente.sort((a, b) => gap(b.volta) - gap(a.volta))[0];
-  return { posicao: aFrente.length + 1, atras: vizinho?.part?.nome ?? null, folga: vizinho ? Math.round(alvo - gap(vizinho.volta)) : null };
+  return vizinhosNaVolta(ativos.map((c) => ({ nome: nomePiloto(c.part, carros.indexOf(c)), gap: alvo - gap(c.volta) })));
 }
 
 /** Regra dos dois compostos: vale em corrida com 25% ou mais da distância. */
@@ -310,13 +353,36 @@ export function janelaDeParada(args, plano) {
   return { ideal: ideal.volta, de, ate, pneu: plano.paradas[0].nome, voltas: voltas.map((v) => ({ volta: v.volta, dif: v.custo - menor })) };
 }
 
-/** Posição estimada na volta à pista, parando em uma volta futura. */
-function preverRetorno(tabela, volta, { voltaAtual, perdaBox, ritmo }) {
-  if (!tabela.some((c) => c.eu)) return null;
+/** Diferença para um carro em uma volta futura: ritmo de cada um e a parada que ele ainda deve fazer. */
+function gapFuturo(c, volta, { voltaAtual, perdaBox, ritmo }) {
   const n = Math.max(0, volta - voltaAtual);
-  // Quem é mais rápido ou mais lento que você segue mudando a diferença até lá.
-  const gaps = tabela.filter((c) => !c.eu && !c.fora).map((c) => c.gap + (c.ritmo && ritmo ? (ritmo - c.ritmo) * n : 0) + perdaBox).filter((g) => g > 0);
-  return { posicao: gaps.length + 1, trafego: gaps.length > 0 && Math.min(...gaps) < 2000 };
+  const porVolta = c.ritmo && ritmo ? limitar(ritmo - c.ritmo, -1500, 1500) : 0;
+  const jaParou = !c.paradas && !c.noBox && c.paraAte && c.paraAte < volta;
+  return c.gap + porVolta * n - (jaParou ? perdaBox : 0);
+}
+
+/** Onde você volta parando em uma volta futura: posição, quem fica logo à frente e quem fica logo atrás. */
+export function preverRetorno(tabela, volta, ctx) {
+  if (!tabela.some((c) => c.eu)) return null;
+  return vizinhosNaVolta(tabela.filter((c) => !c.eu && !c.fora).map((c) => ({ nome: c.nome, gap: gapFuturo(c, volta, ctx) + ctx.perdaBox })));
+}
+
+const ALCANCE_TRAFEGO = 8000; // ms: quem está até aqui à frente você alcança com pneu novo
+export const MS_POR_CARRO = 600; // tempo perdido para passar cada um (estimativa)
+
+/** Tempo que o trânsito custa em cada volta possível de parada. */
+export function custoTrafego(tabela, ctx) {
+  if (!tabela.some((c) => c.eu)) return null;
+  const outros = tabela.filter((c) => !c.eu && !c.fora);
+  return (volta) => Math.min(6, outros.filter((c) => { const g = gapFuturo(c, volta, ctx) + ctx.perdaBox; return g > 0 && g < ALCANCE_TRAFEGO; }).length) * (ctx.msPorCarro ?? MS_POR_CARRO);
+}
+
+/** "Você volta em P9, 1,2 segundos atrás de SAINZ e à frente de ALBON." */
+export function fraseRetorno(r) {
+  if (!r) return null;
+  const s = (ms) => (ms / 1000).toFixed(1).replace('.', ',');
+  const partes = [r.atras && (r.folga < 10000 ? `${s(r.folga)} segundos atrás de ${r.atras}` : `longe de ${r.atras}, o carro da frente`), r.seguido && r.folgaTras < 10000 && `à frente de ${r.seguido}`].filter(Boolean);
+  return `Você volta em P${r.posicao}${partes.length ? `, ${partes.join(' e ')}` : ', com pista livre'}.`;
 }
 
 /**
@@ -331,14 +397,9 @@ export function ajustarAosRivais(janela, tabela, ctx) {
   if (janela.ideal > voltaAtual) {
     // Estava logo atrás, já voltou do box: a distância agora é a de antes mais a parada.
     const ameaca = tabela.find((c) => !c.eu && !c.fora && !c.noBox && c.paradas && c.idade <= 1 && -c.gap - perdaBox >= 0 && -c.gap - perdaBox < 3000);
-    if (ameaca && custo(voltaAtual) <= 2500) return { volta: voltaAtual, tipo: 'defesa', motivo: `${ameaca.nome} parou e está de pneu novo para tomar a sua posição` };
+    if (ameaca && custo(voltaAtual) <= 1500) return { volta: voltaAtual, tipo: 'defesa', motivo: `${ameaca.nome} parou e está de pneu novo para tomar a sua posição` };
     const ataque = ctx.undercut.find((u) => u.lado === 'frente');
     if (ataque && janela.ideal - voltaAtual <= 3 && custo(voltaAtual) <= 1000) return { volta: voltaAtual, tipo: 'ataque', motivo: `dá para passar ${ataque.nome} parando antes` };
-  }
-  if (janela.ideal - voltaAtual <= 3 && preverRetorno(tabela, janela.ideal, ctx)?.trafego) {
-    const livre = janela.voltas.filter((v) => v.volta >= voltaAtual && v.dif <= 1000 && !preverRetorno(tabela, v.volta, ctx).trafego)
-      .sort((a, b) => Math.abs(a.volta - janela.ideal) - Math.abs(b.volta - janela.ideal))[0];
-    if (livre) return { volta: livre.volta, tipo: 'transito', motivo: 'assim você volta com pista livre' };
   }
   return null;
 }

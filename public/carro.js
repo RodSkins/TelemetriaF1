@@ -20,9 +20,9 @@ const CORPO = 'M62 7C57.5 7 56.5 13 56 23L51.5 72L48 101L45 127C45 141 48 150 53
 export function desenhoCarro(classe, valor) {
   const parte = (k) => {
     const [, nome, forma, par] = PARTES.find((p) => p[0] === k);
-    return `<g class="parte ${k} ${classe(k)}"><title>${nome}: ${valor(k)}</title><path d="${forma}"/>${par ? `<path d="${forma}" ${ESPELHO}/>` : ''}</g>`;
+    return `<g class="parte ${k} ${classe(k)}"><title>${[nome, valor(k)].filter(Boolean).join(': ')}</title><path d="${forma}"/>${par ? `<path d="${forma}" ${ESPELHO}/>` : ''}</g>`;
   };
-  return `<svg viewBox="0 0 124 308" role="img" aria-label="Carro visto de cima, com as partes danificadas em destaque">
+  return `<svg viewBox="0 0 124 308" role="img" aria-label="Carro visto de cima, com as partes que pedem atenção em destaque">
     <path class="braco" d="${SUSPENSAO}"/><path class="braco" d="${SUSPENSAO}" ${ESPELHO}/>
     ${['assoalho', 'difusor', 'asaDE', 'asaDD', 'lateral', 'cambio'].map(parte).join('')}
     <path class="corpo" d="${CORPO}"/><path class="vinco" d="M59 24L57 96M65 24L67 96"/>

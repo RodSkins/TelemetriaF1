@@ -1,5 +1,5 @@
-// Monta em dist/ a versão portátil (.zip) e o instalador (.exe): node empacotar/empacotar.mjs
-// O instalador precisa do Inno Setup 6 (gratuito, jrsoftware.org); sem ele, sai só o .zip.
+// Monta em dist/ o instalador (.exe): node empacotar/empacotar.mjs
+// Precisa do Inno Setup 6 (gratuito, jrsoftware.org). Com --portatil, gera também a versão portátil (.zip).
 // Usa o Node que está rodando este arquivo, baixa o Python embutido e copia o Piper de voz/venv.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -20,6 +20,10 @@ async function baixar(url, destino) {
   fs.writeFileSync(destino, Buffer.from(await r.arrayBuffer()));
 }
 const copiar = (de, para, filter) => fs.cpSync(de, para, { recursive: true, filter });
+
+const iscc = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'), process.env['ProgramFiles(x86)'], process.env.ProgramFiles]
+  .filter(Boolean).map((p) => path.join(p, 'Inno Setup 6', 'ISCC.exe')).find((p) => fs.existsSync(p));
+if (!iscc) throw new Error('Instale o Inno Setup 6 para gerar o instalador.');
 
 // Quem abriu o programa aqui dentro pode ter sessões gravadas nele.
 if (fs.existsSync(path.join(saida, 'dados'))) throw new Error(`Há sessões gravadas em ${path.join(saida, 'dados')}. Mova essa pasta antes de montar de novo.`);
@@ -54,19 +58,16 @@ fs.writeFileSync(path.join(saida, 'Demonstracao.bat'), '@echo off\r\nstart "" "%
 // Com BOM e CRLF: qualquer Bloco de Notas mostra os acentos certos.
 fs.writeFileSync(path.join(saida, 'LEIA-ME.txt'), `\ufeff${fs.readFileSync(path.join(AQUI, 'LEIA-ME.txt'), 'utf8').replace(/\r?\n/g, '\r\n')}`);
 
-console.log('Zip');
-const zip = path.join(dist, 'Telemetria-F1-portatil.zip');
-fs.rmSync(zip, { force: true });
-execFileSync(tar, ['-a', '-cf', zip, '-C', montagem, 'Telemetria F1']);
-console.log(`${zip}: ${Math.round(fs.statSync(zip).size / 1e6)} MB`);
+if (process.argv.includes('--portatil')) {
+  console.log('Zip');
+  const zip = path.join(dist, 'Telemetria-F1-portatil.zip');
+  fs.rmSync(zip, { force: true });
+  execFileSync(tar, ['-a', '-cf', zip, '-C', montagem, 'Telemetria F1']);
+  console.log(`${zip}: ${Math.round(fs.statSync(zip).size / 1e6)} MB`);
+}
 
 console.log('Instalador');
-const iscc = [process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'), process.env['ProgramFiles(x86)'], process.env.ProgramFiles]
-  .filter(Boolean).map((p) => path.join(p, 'Inno Setup 6', 'ISCC.exe')).find((p) => fs.existsSync(p));
-if (!iscc) console.log('Inno Setup 6 não encontrado: instalador não gerado.');
-else {
-  const { version } = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8'));
-  execFileSync(iscc, ['/Qp', `/DVersao=${version}`, path.join(AQUI, 'instalador.iss')], { stdio: 'inherit' });
-  console.log(`Instalador: ${Math.round(fs.statSync(path.join(dist, 'Telemetria-F1-instalador.exe')).size / 1e6)} MB`);
-}
+const { version } = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8'));
+execFileSync(iscc, ['/Qp', `/DVersao=${version}`, path.join(AQUI, 'instalador.iss')], { stdio: 'inherit' });
+console.log(`Instalador: ${Math.round(fs.statSync(path.join(dist, 'Telemetria-F1-instalador.exe')).size / 1e6)} MB`);
 fs.rmSync(montagem, { recursive: true, force: true });

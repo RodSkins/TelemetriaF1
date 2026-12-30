@@ -71,3 +71,29 @@ test('mapa fica na orientação certa mesmo se o jogo usar o eixo espelhado', as
   assert.equal(mapa.curvas[0].lado, 'direita');
   assert.ok(Math.max(...mapa.tracado.z) > 700);
 });
+
+test('a última volta da corrida não se perde, chegue como chegar o fim', async (t) => {
+  const pacotes = [];
+  await simular({ formato: 2025, voltas: 3, hz: 20, enviar: (b) => { pacotes.push(decodificar(b)); } });
+  const chegada = pacotes.findIndex((p) => p.cab.id === 2 && p.dados.carros[0].resultado === 3);
+  assert.ok(chegada > 0);
+  const certo = Math.round(pacotes[chegada].dados.carros[0].ultimaVolta);
+  const eu = (p, muda) => ({ ...p, dados: { ...p.dados, carros: p.dados.carros.map((c, i) => (i ? c : { ...c, ...muda })) } });
+  const casos = {
+    // O cronômetro zera e o jogo só diz "terminou" depois.
+    zerou: (p, i) => (p.cab.id === 2 && i >= chegada && i < chegada + 60 ? eu(p, { resultado: 2, numVolta: 3, tempoAtual: 10 + i - chegada, distancia: 5 }) : p),
+    // Terminou, e em seguida o carro volta a aparecer correndo, na volta de desaceleração.
+    voltou: (p, i) => (p.cab.id === 2 && i > chegada ? eu(p, { resultado: 2, numVolta: 3, tempoAtual: 10 + i - chegada, distancia: 5 }) : p),
+    // Nunca diz que terminou: só vem o resultado.
+    soResultado: (p, i) => (p.cab.id === 2 && i >= chegada ? null : p),
+  };
+  for (const [nome, muda] of Object.entries(casos)) {
+    const { gravador, pasta } = montar();
+    t.after(() => fs.rmSync(pasta, { recursive: true, force: true }));
+    pacotes.forEach((p, i) => { const x = muda(p, i); if (x) gravador.processar(x); });
+    const v = gravador.sessao.voltas;
+    assert.deepEqual(v.map((x) => x.numero), [1, 2, 3], nome);
+    assert.ok(Math.abs(v[2].tempo - certo) < 100, `${nome}: ${v[2].tempo} x ${certo}`);
+    assert.ok(gravador.sessao.resultado, nome);
+  }
+});

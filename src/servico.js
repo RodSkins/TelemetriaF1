@@ -1,17 +1,21 @@
 // Junta gravação e análises: é o que o servidor e o modo ao vivo consultam.
-import { PASSO, descreverCurvas, detectarCurvas, reamostrar } from './analise/curvas.js';
-import { compararVoltas, medirCurva, prioridades, resumoRadio, voltaIdeal } from './analise/voltas.js';
-import { CAMPOS, acertoBase, chaveAcerto, compararAcertos, sugerirAcerto, testeAB } from './analise/acerto.js';
-import { ajustarAosRivais, alertasClima, calcularCombustivel, janelaDeParada, opcoesDeParada, planoClima, undercut, medirDegradacao, medirPerdaBox, planejar, planejarComMudanca, posicaoAposParada, regraDoisCompostos } from './analise/estrategia.js';
+import { PASSO, descreverCurvas, detectarCurvas, reamostrar, saidasDePista } from './analise/curvas.js';
+import { compararVoltas, habitos, medirCurva, naAmarela, prioridades, resumoRadio, tempoTrecho, voltaIdeal } from './analise/voltas.js';
+import { CAMPOS, acertoBase, acertoParaAuxilios, chaveAcerto, compararAcertos, sugerirAcerto, testeAB } from './analise/acerto.js';
+import { ajustarAosRivais, alertasClima, calcularCombustivel, custoTrafego, desgastePorVolta, fraseRetorno, janelaDeParada, opcoesDeParada, planoClima, preverRetorno, undercut, medirDegradacao, medirDesgaste, medirPerdaBox, planejar, planejarComMudanca, posicaoAposParada, regraDoisCompostos } from './analise/estrategia.js';
+import { aprender, ritmoDosPneus } from './analise/aprendizado.js';
+import { comConfianca, porAmostras, provas } from './analise/confianca.js';
 import { analisarCorrida, analisarLargada } from './analise/corrida.js';
+import { relatorioCorrida } from './analise/posCorrida.js';
+import { analisarDesgaste, dicaDePneu } from './analise/desgaste.js';
 import { analisarTecnica } from './analise/tecnica.js';
 import { assistencias, constancia, dificuldadeDe, nivelIA, preparoVolta } from './analise/piloto.js';
 import { Engenheiro, relatorio } from './analise/engenheiro.js';
 import { resumoRivais, ritmoRecente, tabelaRivais } from './analise/rivais.js';
 import { GuiaEnergia, planoEnergia } from './analise/energia.js';
 import { CLIMAS, PISTAS, SESSOES, ehCorrida, ehPneuDeChuva, nomeComposto, nomePiloto } from './constantes.js';
-import { mediana } from './analise/util.js';
-import { voltaCompleta } from './gravador.js';
+import { limitar, media, mediana } from './analise/util.js';
+import { ultimaVoltaQueFalta, voltaCompleta } from './gravador.js';
 
 const MAX_VOLTAS_ANALISE = 12;
 
@@ -27,7 +31,7 @@ export class Servico {
     this.energiaCache = null;
     gravador.on('volta', ({ sessao, volta }) => {
       this.cache.delete(`${sessao.id}/${volta.numero}`);
-      for (const nome of ['rival', 'frente', 'tras']) this.cache.delete(`${sessao.id}/${nome}`);
+      for (const k of this.cache.keys()) if (/\/(rival|frente|tras|carro\d+)$/.test(k) && k.startsWith(`${sessao.id}/`)) this.cache.delete(k);
       this.refAoVivo = null;
       this.energiaCache = null;
     });
@@ -109,7 +113,8 @@ export class Servico {
     if (this.cache.has(chave)) return this.cache.get(chave);
     const amostras = this.arm.lerVolta(sessao.id, nome);
     if (!amostras || !voltaCompleta(amostras.d, sessao.comprimento)) return null;
-    const tempo = nome === 'rival' ? sessao.rivalMelhor?.tempo : sessao.vizinhos?.[nome]?.tempo ?? sessao.voltas.find((v) => v.numero === Number(nome))?.tempo;
+    const carro = /^carro(\d+)$/.exec(nome);
+    const tempo = carro ? sessao.rivais?.[carro[1]]?.melhor?.tempo : nome === 'rival' ? sessao.rivalMelhor?.tempo : sessao.vizinhos?.[nome]?.tempo ?? sessao.voltas.find((v) => v.numero === Number(nome))?.tempo;
     const g = reamostrar(amostras, sessao.comprimento, tempo);
     g.cambioAutomatico = sessao.assistencias?.cambio === 3;
     this.cache.set(chave, g);
@@ -146,11 +151,11 @@ export class Servico {
 
   recalcularCurvas(pista) { this.arm.apagarPista(pista); }
 
-  /** Sua melhor volta nesta pista em todas as sessões, com o mesmo tipo de carro e de piso. */
-  melhorHistorica(sessao, molhado) {
+  /** Sua melhor volta nesta pista em todas as sessões, com o mesmo tipo de carro e de piso. `outras` deixa de fora a própria sessão. */
+  melhorHistorica(sessao, molhado, outras = false) {
     let melhor = null;
     for (const s of this.arm.listarSessoes()) {
-      if (s.pista !== sessao.pista || s.formula !== sessao.formula) continue;
+      if (s.pista !== sessao.pista || s.formula !== sessao.formula || (outras && s.id === sessao.id)) continue;
       for (const v of s.voltas) {
         if (this.limpa(v) && ehPneuDeChuva(v.composto) === molhado && (!melhor || v.tempo < melhor.volta.tempo)) melhor = { sessao: s, volta: v };
       }
@@ -190,6 +195,10 @@ export class Servico {
       const g = viz && this.grade(sessao, tipo);
       return g && { tipo, nome: `${viz.nome}, ${tipo === 'frente' ? 'à sua frente' : 'atrás de você'} (volta ${viz.volta})`, tempo: viz.tempo, grade: g };
     }
+    if (/^carro\d+$/.test(tipo)) {
+      const r = sessao.rivais?.[tipo.slice(5)], g = r?.melhor && this.grade(sessao, tipo);
+      return g && { tipo, nome: `${r.nome} (volta ${r.melhor.volta})`, tempo: r.melhor.tempo, grade: g };
+    }
     if (tipo === 'rival') return rival();
     if (tipo === 'historica') return historica();
     if (tipo === 'ideal') return ideal();
@@ -198,6 +207,28 @@ export class Servico {
     // Sem os pedais dele não dá para dizer o que fazer diferente: aí vale mais a sua própria volta ideal.
     if (r && !r.grade.semPedais && (!h || r.tempo < h.tempo)) return r;
     return ideal() ?? h ?? r;
+  }
+
+  /** O que as suas voltas mostram contra o seu recorde de outro dia e contra o adversário mais rápido. */
+  #evidencias(s, mapa, voltas) {
+    const contra = (nome, grade) => {
+      if (!grade || voltas.length < 3) return null;
+      const comps = voltas.map((v) => compararVoltas(this.grade(s, v.numero), grade, mapa, undefined, v));
+      return { nome, comps, provas: provas(comps, mapa.curvas.map((c) => tempoTrecho(grade, c))) };
+    };
+    const h = voltas.length ? this.melhorHistorica(s, ehPneuDeChuva(voltas.at(-1).composto), true) : null;
+    return {
+      recorde: contra(h && `seu recorde de ${new Date(h.sessao.inicio).toLocaleDateString('pt-BR')}`, h && this.grade(h.sessao, h.volta.numero)),
+      rival: contra(s.rivalMelhor?.nome, s.rivalMelhor && this.grade(s, 'rival')),
+    };
+  }
+
+  /** Números medidos nas corridas guardadas desta pista, com o mesmo tipo de carro: pneu e trânsito mudam muito de uma pista para outra. */
+  aprendizado(s) {
+    const iguais = this.arm.listarSessoes().filter((x) => x.pista === s.pista && x.formula === s.formula && !x.simulada === !s.simulada);
+    const chave = `${s.pista}/${s.formula}:` + iguais.map((x) => `${x.id}/${x.voltas.length}`).join();
+    if (this.aprendido?.chave !== chave) this.aprendido = { chave, dados: aprender(iguais) };
+    return this.aprendido.dados;
   }
 
   voltasLimpas(sessao, molhado) {
@@ -220,19 +251,22 @@ export class Servico {
       rival: Boolean(s.rivalMelhor), historica: Boolean(this.melhorHistorica(s, ehPneuDeChuva(volta.composto))),
       ideal: this.voltasLimpas(s, ehPneuDeChuva(volta.composto)).length >= 2,
       frente: Boolean(s.vizinhos?.frente), tras: Boolean(s.vizinhos?.tras),
+      pilotos: Object.entries(s.rivais ?? {}).filter(([, r]) => r.melhor).map(([i, r]) => ({ ref: `carro${i}`, nome: r.nome, tempo: r.melhor.tempo, pos: r.voltas.at(-1)?.pos ?? null })).sort((x, y) => (x.pos ?? 99) - (y.pos ?? 99)),
     };
     const comum = { ...base, mapa, volta: volta.numero, referencias: refs };
     if (!g || !ref) return { ...comum, vazio: 'Falta uma segunda volta limpa para ter com o que comparar.' };
 
-    const comparacao = compararVoltas(g, ref.grade, mapa, ref.refDe);
+    const comparacao = compararVoltas(g, ref.grade, mapa, ref.refDe, volta);
     const recentes = this.voltasLimpas(s, ehPneuDeChuva(volta.composto)).slice(-MAX_VOLTAS_ANALISE);
-    const comps = recentes.map((v) => this.grade(s, v.numero)).filter(Boolean).map((x) => compararVoltas(x, ref.grade, mapa, ref.refDe));
+    const comGrade = recentes.filter((v) => this.grade(s, v.numero));
+    const comps = comGrade.map((v) => compararVoltas(this.grade(s, v.numero), ref.grade, mapa, ref.refDe, v));
     const colunas = (x) => ({ t: x.t.map(Math.round), v: x.v.map(Math.round), acel: x.semPedais ? x.acel.map(() => null) : x.acel, freio: x.semPedais ? x.freio.map(() => null) : x.freio, marcha: x.marcha });
     const ideal = tipoRef === 'ideal' || ref.tipo === 'ideal' ? ref : this.referencia(s, mapa, 'ideal', volta);
     return {
       ...comum, passo: PASSO,
       referencia: { tipo: ref.tipo, nome: ref.nome, tempo: ref.tempo },
-      comparacao, prioridades: prioridades(comps.length ? comps : [comparacao], mapa),
+      comparacao, prioridades: comConfianca(prioridades(comps.length ? comps : [comparacao], mapa, comps.length ? comGrade.map((v) => v.numero) : [volta.numero]), { tipo: ref.tipo, ...this.#evidencias(s, mapa, comGrade) }), habitos: comps.length ? habitos(comGrade.at(-1).numero === volta.numero ? comps : [...comps, comparacao]) : null,
+      observacao: volta.box ? 'Você passou pelo box nesta volta: o tempo a mais na entrada, na parada e na saída não conta como erro.' : volta.largada ? 'Volta de largada: começa parado e no meio do pelotão. O tempo a mais no começo é normal.' : volta.sc ? 'Volta com safety car: não serve para avaliar a pilotagem.' : null,
       ideal: ideal?.tempo ?? null,
       graficos: { voce: colunas(g), ref: colunas(ref.grade), refNome: ref.tipo === 'ideal' ? 'Sua melhor volta' : ref.nome },
     };
@@ -249,19 +283,23 @@ export class Servico {
     const comEsse = completas.filter((v) => chaveAcerto(v.acerto) === chave).slice(-MAX_VOLTAS_ANALISE);
     const medidas = !mapa ? [] : comEsse.map((v) => this.grade(s, v.numero)).filter((g) => g?.desF)
       .map((g) => mapa.curvas.map((c) => ({ curva: c.n, medida: medirCurva(g, c) })));
-    const diag = sugerirAcerto({ voltas: comEsse, medidas, acerto: ultimo, radarRivais: Object.values(s.rivais).map((r) => r.radar) });
+    const auxilios = { ...s.assistencias, tracao: s.tracao, abs: s.abs };
+    const diag = sugerirAcerto({ auxilios, voltas: comEsse, medidas, acerto: ultimo, radarRivais: Object.values(s.rivais).map((r) => r.radar) });
     const historico = this.arm.listarSessoes().filter((x) => x.pista === s.pista && x.formula === s.formula).sort((x, y) => x.inicio - y.inicio)
       .flatMap((x) => x.voltas.filter((v) => this.limpa(v)).map((v) => ({ ...v, nomeSessao: `${SESSOES[x.tipo] ?? 'Sessão'} de ${new Date(x.inicio).toLocaleDateString('pt-BR')}` })));
     const molhado = s.voltas.length ? ehPneuDeChuva(s.voltas.at(-1).composto) : s.clima >= 3;
+    const partida = acertoParaAuxilios(acertoBase(s.pista, molhado), auxilios);
     return {
-      sessao: resumoSessao(s), campos: CAMPOS, atual: ultimo, base: acertoBase(s.pista, molhado), molhado, carro2026: s.formula === 13,
-      voltasAvaliadas: comEsse.length, parcFerme: Boolean(s.parcFerme) && ehCorrida(s.tipo), ...diag, comparacao: compararAcertos(historico), testeAB: testeAB(historico),
+      sessao: resumoSessao(s), campos: CAMPOS, atual: ultimo, base: partida.valores, auxilios: partida.itens, molhado, carro2026: s.formula === 13,
+      voltasAvaliadas: comEsse.length, confianca: porAmostras(comEsse.length, 4, 8), parcFerme: Boolean(s.parcFerme) && ehCorrida(s.tipo), ...diag, comparacao: compararAcertos(historico), testeAB: testeAB(historico),
     };
   }
 
   corrida(id) {
-    const s = this.sessao(id);
-    if (!s) return null;
+    const gravada = this.sessao(id);
+    if (!gravada) return null;
+    const falta = ultimaVoltaQueFalta(gravada);
+    const s = falta ? { ...gravada, voltas: [...gravada.voltas, voltaRecuperada(gravada, falta)] } : gravada;
     const mapa = this.mapa(s);
     const comps = new Map();
     if (mapa) for (const v of s.voltas) {
@@ -272,13 +310,33 @@ export class Servico {
       const r = melhor && this.grade(s, melhor.numero);
       if (g && r) comps.set(v.numero, compararVoltas(g, r, mapa));
     }
+    const perdaBox = medirPerdaBox(s), analise = analisarCorrida(s, comps, mapa, perdaBox);
     return {
-      sessao: resumoSessao(s), resultado: s.resultado, eventos: s.eventos,
-      voltas: s.voltas.map((v) => ({ numero: v.numero, tempo: v.tempo, posicao: v.posicao, box: v.box, sc: v.sc, largada: v.largada, composto: v.composto, nomeComposto: nomeComposto(v.composto), desgaste: v.desgasteFim && Math.max(...v.desgasteFim) })),
-      ...analisarCorrida(s, comps, mapa, medirPerdaBox(s)),
+      pneus: this.pneus(s),
+      relatorio: ehCorrida(s.tipo) && s.voltas.length >= 3 ? this.#relatorio(s, mapa, perdaBox, analise.erros) : null,
+      sessao: resumoSessao(s), resultado: s.resultado, classificacao: s.classificacao ?? null,
+      eventos: acontecimentos(s, mapa, (n) => this.grade(s, n)),
+      voltas: s.voltas.map((v) => ({ numero: v.numero, tempo: v.tempo, posicao: v.posicao, box: v.box, sc: v.sc, largada: v.largada, recuperada: Boolean(v.recuperada), composto: v.composto, nomeComposto: nomeComposto(v.composto), desgaste: v.desgasteFim && Math.max(...v.desgasteFim) })),
+      ...analise,
       largada: s.largada ? analisarLargada(this.arm.lerVolta(s.id, 'largada'), s.largada, mapa) : null,
       duelos: this.duelos(s, mapa),
     };
+  }
+
+  #relatorio(s, mapa, perdaBox, erros) {
+    const molhado = ehPneuDeChuva(s.voltas.at(-1).composto);
+    const limpas = this.voltasLimpas(s, molhado), comGrade = limpas.filter((v) => this.grade(s, v.numero));
+    const contra = (ref) => (mapa && ref && comGrade.length >= 3 ? prioridades(comGrade.map((v) => compararVoltas(this.grade(s, v.numero), ref.grade, mapa, ref.refDe, v)), mapa, comGrade.map((v) => v.numero)) : null);
+    const base = { composto: s.voltas.at(-1).composto };
+    const rival = contra(this.referencia(s, mapa, 'rival', base)), ideal = contra(this.referencia(s, mapa, 'ideal', base));
+    const ev = mapa ? this.#evidencias(s, mapa, comGrade) : {};
+    const doRecorde = ev.recorde && prioridades(ev.recorde.comps, mapa, comGrade.map((v) => v.numero)).map((c) => ({ ...c, ...ev.recorde.provas.get(c.n) })).filter((c) => c.forca).sort((a, b) => b.perda - a.perda);
+    return relatorioCorrida({
+      sessao: s, curvas: ideal && comConfianca(ideal, { tipo: 'ideal', ...ev }), perdaBox, ritmoPneu: ritmoDosPneus(this.aprendizado(s)), erros, exigeDois: regraDoisCompostos(s), desgasteAnterior: this.#desgasteAnterior(s, s.totalVoltas),
+      contraRival: rival && { nome: s.rivalMelhor.nome, curvas: rival.filter((c) => ev.rival?.provas.get(c.n)?.forca).slice(0, 3).map(({ n, nome, lado, perda, repetiu, voltas, causa }) => ({ n, nome, lado, perda, vezes: repetiu, voltas, causa })) },
+      contraRecorde: doRecorde?.length ? { nome: ev.recorde.nome, curvas: doRecorde.slice(0, 4).map(({ n, nome, lado, perda, voltas, forca, causa }) => ({ n, nome, lado, perda, voltas, causa, confianca: forca > 1 ? 'alta' : 'media' })) } : null,
+      combustivel: calcularCombustivel(s.voltas, s.totalVoltas), ia: nivelIA(s, limpas.map((v) => v.tempo), true),
+    });
   }
 
   /** Você contra o carro logo à frente e o logo atrás, na última volta de cada um. */
@@ -306,6 +364,35 @@ export class Servico {
   }
 
   /** Como você pilota: técnica de pedal e câmbio, preparo da volta rápida, nível da IA e assistências. */
+  /** Como o piloto gasta cada pneu que usou na sessão. */
+  pneus(s) {
+    const mapa = this.mapa(s), normais = s.voltas.filter((v) => v.completa && !v.box && !v.sc && !v.garagem && !v.largada && !ehPneuDeChuva(v.composto));
+    return [...new Set(normais.map((v) => v.composto))].map((c) => {
+      const voltas = normais.filter((v) => v.composto === c).slice(-MAX_VOLTAS_ANALISE);
+      return analisarDesgaste({ voltas, grades: voltas.map((v) => this.grade(s, v.numero)), mapa, rivais: s.rivais });
+    }).filter(Boolean);
+  }
+
+  /** Dica de poupar pneu no fim de uma volta de corrida, ou null. */
+  recadoPneu(s, volta) {
+    const { danos } = this.gravador.eu;
+    if (!ehCorrida(s.tipo) || !s.totalVoltas || !danos || volta.box || volta.sc) return null;
+    const stint = [];
+    for (const v of s.voltas.toReversed()) { if (v.box || v.composto !== volta.composto) break; if (!v.sc && !v.largada && v.desgasteIni && v.desgasteFim) stint.unshift(v); }
+    const chave = `${s.id}/${s.voltas.filter((v) => v.box).length}`;
+    // Pneu novo, ou voltou no tempo: a dica anterior não vale mais.
+    if (this.pneuDito?.chave !== chave || this.pneuDito.volta >= volta.numero) this.pneuDito = null;
+    const parada = this.planoRadio?.id === s.id ? this.planoRadio.plano?.paradas[0] : null;
+    const a = this.pneus(s).find((x) => x.composto === volta.composto);
+    const dica = dicaDePneu(a, {
+      numVolta: volta.numero, atual: Math.max(...danos.desgaste), ate: parada?.volta ?? s.totalVoltas, dita: this.pneuDito,
+      recentes: a ? stint.filter((v) => v.numero > (this.pneuDito?.volta ?? 0)).map((v) => v.desgasteFim[a.pior] - v.desgasteIni[a.pior]) : [],
+    });
+    if (!dica) return null;
+    this.pneuDito = dica.tipo === 'melhorou' ? { ...this.pneuDito, fechada: true } : { chave, volta: volta.numero, taxa: a.taxa };
+    return { nivel: 'info', tema: 'pneus', texto: dica.texto };
+  }
+
   pilotagem(id, { volta: numero } = {}) {
     const s = this.sessao(id);
     if (!s) return null;
@@ -325,7 +412,7 @@ export class Servico {
     }
     const todas = s.voltas.filter((x) => x.completa && !x.box && !x.sc && !x.largada);
     return {
-      sessao: resumoSessao(s), volta: v?.numero ?? null, tempo: v?.tempo ?? null, referencia, tecnica,
+      sessao: resumoSessao(s), volta: v?.numero ?? null, tempo: v?.tempo ?? null, referencia, tecnica, pneus: this.pneus(s),
       voltas: completas.map((x) => ({ numero: x.numero, tempo: x.tempo })),
       preparo: corrida ? null : preparoVolta(v),
       dificuldade: this.dificuldade(s.id), ia: nivelIA(s, limpas.map((x) => x.tempo), corrida),
@@ -437,7 +524,9 @@ export class Servico {
       const chave = [s.id, volta.numVolta, volta.distancia > s.comprimento * 0.6, g.info.safetyCar, s.clima >= 3, Math.floor(asa / 10), volta.paradas, tabela.filter((c) => c.noBox).map((c) => c.i)].join('/');
       if (this.planoRadio?.chave !== chave) {
         const e = this.estrategia(s.id), p = e.planos[0];
-        this.planoRadio = { id: s.id, chave, seq: p?.paradas.map((x) => x.composto).join(), plano: p ? { ...e.decisao, paradas: p.paradas } : null };
+        this.planoRadio = { id: s.id, chave, seq: p?.paradas.map((x) => x.composto).join(), plano: p ? { ...e.decisao, paradas: p.paradas, retorno: e.retorno?.frase ?? null, desgasteFim: p.stints?.at(-1)?.desgaste ?? null } : null };
+        // Fica gravado o que foi recomendado em cada volta, para conferir depois da corrida.
+        if (p) s.planos = [...(s.planos ?? []).filter((x) => x.volta < volta.numVolta), { volta: volta.numVolta, tipo: e.decisao.tipo, motivo: e.decisao.motivo ?? null, paradas: p.paradas.map(({ volta: v, composto }) => ({ volta: v, composto })) }];
       }
     } else this.planoRadio = null;
     const plano = this.planoRadio?.plano ?? null;
@@ -484,10 +573,13 @@ export class Servico {
     const emCurso = comum.aoVivo && eu.status && eu.volta;
     const molhado = s.clima >= 3;
     const jogos = viva && g.jogosPneus ? g.jogosPneus : null;
-    const montado = emCurso ? jogos?.find((j) => j.montado) : null;
     const usados = corrida ? [...new Set(s.voltas.map((v) => v.composto))] : [];
     const exigeDois = corrida ? regraDoisCompostos(s) && !usados.some(ehPneuDeChuva) : total >= 12;
-    const args = { totalVoltas: total, jogosPneus: jogos, degradacao, exigeDois, molhado };
+    // Ao vivo valem as últimas voltas: se você passa a poupar (ou a forçar), o plano acompanha.
+    const desgaste = medirDesgaste(s.voltas, emCurso ? 5 : undefined), desgasteAnterior = this.#desgasteAnterior(s, total), aprendido = this.aprendizado(s);
+    const args = { totalVoltas: total, jogosPneus: jogos, desgaste, desgasteAnterior, msPorDesgaste: msPorDesgaste(degradacao) ?? aprendido.msPorDesgaste.valor, ritmoPneu: ritmoDosPneus(aprendido), exigeDois, molhado };
+    comum.aprendido = aprendido;
+    comum.desgaste = (molhado ? [7, 8] : [16, 17, 18]).map((c) => ({ composto: c, nome: nomeComposto(c), porVolta: Number(desgastePorVolta(c, desgaste, desgasteAnterior, total).toFixed(1)), fonte: desgaste[c] ? 'medido' : Object.keys(desgaste).length ? 'proporcao' : Object.keys(desgasteAnterior).length ? 'anterior' : 'tabela' }));
 
     if (emCurso) {
       const feitas = eu.volta.numVolta - 1;
@@ -496,11 +588,12 @@ export class Servico {
       const danoAsa = eu.danos ? Math.max(eu.danos.asaDE, eu.danos.asaDD) : 0;
       const base = {
         ...args, perdaPrimeira: sc ? perdaAgora : null, danoAsa: danoAsa >= 10 ? danoAsa : 0, voltasFeitas: feitas, usados, perdaBox: perda.ms,
-        atual: { composto: eu.status.compostoVisual, idade: eu.status.idadePneu, vidaUtil: montado?.vidaUtil, vida: montado ? Math.max(1, montado.vidaRestante) : undefined },
+        atual: { composto: eu.status.compostoVisual, idade: eu.status.idadePneu, desgaste: eu.danos ? desgasteNoInicioDaVolta(eu, s, desgaste) : undefined },
       };
       const voltaAtual = eu.volta.numVolta;
       const tabela = tabelaRivais(g.carros, g.jogador, s);
-      const ctx = { voltaAtual, perdaBox: perda.ms, ritmo: ritmoRecente(s.voltas.map((v) => ({ n: v.numero, ...v }))), undercut: undercut(tabela, degradacao) };
+      const ctx = { voltaAtual, msPorCarro: aprendido.msPorCarro.valor, perdaBox: perda.ms, ritmo: ritmoRecente(s.voltas.map((v) => ({ n: v.numero, ...v }))), undercut: undercut(tabela, degradacao) };
+      if (!sc) base.trafego = custoTrafego(tabela, ctx); // com safety car o pelotão se junta de qualquer jeito
       const { planos, janela, decisao } = this.#decidir(base, tabela, ctx, s, sc ? perda.ms - perdaAgora : 0);
       const alertas = alertasClima(s, mediana(s.voltas.filter((v) => !v.box).map((v) => v.tempo)), eu.volta.numVolta, eu.status.compostoVisual);
       if (sc && planos[0]) {
@@ -508,24 +601,34 @@ export class Servico {
         alertas.unshift({ nivel: 'alto', tema: 'estrategia', texto: ja?.volta === voltaAtual
           ? `${nome}: pare agora e coloque ${ja.nome.toLowerCase()}. Custa cerca de ${Math.round(perdaAgora / 1000)} s em vez de ${Math.round(perda.ms / 1000)} s.` : `${nome}: fique na pista. Parar agora não compensa.` });
       }
-      const desgaste = eu.danos ? Math.max(...eu.danos.desgaste) : null;
-      if (desgaste > 70) alertas.unshift({ nivel: 'alto', tema: 'pneus', texto: 'Pneu acima de 70% de desgaste: ritmo caindo e risco de furo.' });
+      if (eu.danos && Math.max(...eu.danos.desgaste) > 70) alertas.unshift({ nivel: 'alto', tema: 'pneus', texto: 'Pneu acima de 70% de desgaste: ritmo caindo e risco de furo.' });
+      const ja = planos[0]?.paradas[0];
+      const retorno = ja ? preverRetorno(tabela, ja.volta, { ...ctx, perdaBox: ja.volta === voltaAtual ? perdaAgora : perda.ms }) : null;
       return {
-        ...comum, exigeDois, janela, decisao, undercut: ctx.undercut, opcoes: opcoesDeParada(janela, tabela, ctx), voltaAtual, planos, alertas, seParar: posicaoAposParada(g.carros, g.jogador, perdaAgora),
+        ...comum, exigeDois, retorno: retorno && { ...retorno, volta: ja.volta, frase: fraseRetorno(retorno) }, janela, decisao, undercut: ctx.undercut, opcoes: opcoesDeParada(janela, tabela, ctx), voltaAtual, planos, alertas, seParar: posicaoAposParada(g.carros, g.jogador, perdaAgora),
         jogo: g.info.janelaIdeal ? { ideal: g.info.janelaIdeal, limite: g.info.janelaLimite, retorno: g.info.posicaoRetorno } : null,
       };
     }
     // Planejamento antes da corrida (ou revisão depois dela): testa cada pneu de largada.
     const planos = [];
     for (const composto of molhado ? [7, 8] : [16, 17, 18]) {
-      const j = jogos?.filter((x) => x.disponivel && x.compostoVisual === composto).sort((a, b) => a.desgaste - b.desgaste)[0];
-      const alvo = { composto, idade: 0, vidaUtil: j?.vidaUtil, vida: j?.vidaRestante || undefined };
+      const alvo = { composto, idade: 0, desgaste: 0 };
       planos.push(...planejar({ ...args, jogosPneus: null, voltasFeitas: 0, perdaBox: perda.ms, atual: alvo }).map((p) => ({ ...p, largada: nomeComposto(composto) })));
     }
     planos.sort((a, b) => a.custo - b.custo);
     const melhores = planos.slice(0, 4).map((p) => ({ ...p, diferenca: p.custo - planos[0].custo }));
     const feito = corrida && s.voltas.length ? stintsFeitos(s) : null;
     return { ...comum, exigeDois, planos: melhores, alertas: [], feito };
+  }
+
+  /** Desgaste por volta em corridas anteriores do mesmo tamanho nesta pista. */
+  #desgasteAnterior(s, total) {
+    const chave = `${s.id}/${total}`;
+    if (this.desgasteCache?.chave !== chave) {
+      const parecidas = this.arm.listarSessoes().filter((x) => x.id !== s.id && x.pista === s.pista && !x.simulada === !s.simulada && ehCorrida(x.tipo) && x.totalVoltas && Math.abs(x.totalVoltas - total) <= total * 0.25 && x.formula === s.formula);
+      this.desgasteCache = { chave, taxas: medirDesgaste(parecidas.flatMap((x) => x.voltas)) };
+    }
+    return this.desgasteCache.taxas;
   }
 
   /** Escolhe o plano do momento: o mais rápido no papel, corrigido por safety car, clima, dano e adversários. */
@@ -554,6 +657,12 @@ export class Servico {
       const [novo] = planejar({ ...base, sequencia: p.paradas.map((x) => x.composto), primeiraParada: ajuste.volta - base.voltasFeitas });
       if (novo) return pronto(novo, ajuste.tipo, ajuste.motivo, janela);
     }
+    // Já anunciou uma volta e ela continua boa: não fica trocando por uma diferença que o piloto não sente.
+    const dita = this.planoRadio?.id === s.id && seq(p) === this.planoRadio.seq ? this.planoRadio.plano?.paradas[0]?.volta : null;
+    if (janela && dita && dita !== janela.ideal && janela.voltas.find((v) => v.volta === dita)?.dif <= 800) {
+      const [igual] = planejar({ ...base, sequencia: p.paradas.map((x) => x.composto), primeiraParada: dita - base.voltasFeitas });
+      if (igual) return pronto(igual, 'ritmo', null, janela);
+    }
     if (base.danoAsa && p.paradas.length) {
       const [sem] = planejar({ ...base, danoAsa: 0 });
       if (sem.paradas[0]?.volta !== p.paradas[0].volta) return pronto(p, 'dano', `a asa dianteira está com ${base.danoAsa}% de dano`, janela);
@@ -565,10 +674,17 @@ export class Servico {
   debrief(sessao, volta) {
     const a = this.analise(sessao.id, { volta: volta.numero });
     if (!a?.comparacao || a.volta !== volta.numero || !this.limpa({ ...volta, valida: true })) return null;
-    const piores = a.comparacao.trechos.filter((t) => t.perda >= 30).sort((x, y) => y.perda - x.perda).slice(0, 3);
+    // Não repete a mesma curva em voltas seguidas: dá tempo de você corrigir.
+    if (this.curvasDitas?.id !== sessao.id) this.curvasDitas = { id: sessao.id, em: new Map() };
+    const { em } = this.curvasDitas, evitar = new Set([...em].filter(([, n]) => volta.numero > n && volta.numero - n < 3).map(([n]) => n));
+    const confiancas = new Map(a.prioridades.map((p) => [p.n, p.confianca]));
+    const frases = (simples) => resumoRadio(volta, a.comparacao, a.referencia, simples, a.habitos, evitar, confiancas);
+    const normais = frases(false);
+    for (const t of a.comparacao.trechos) if (normais.some((f) => f.includes(`${t.nome}: perdeu`) && !f.includes('deslize'))) em.set(t.n, volta.numero);
+    const piores = a.comparacao.trechos.map((t) => ({ ...t, perda: t.propria })).filter((t) => t.perda >= 30 && !t.especial).sort((x, y) => y.perda - x.perda).slice(0, 3);
     this.ultimoDebrief = {
       volta: volta.numero, tempo: volta.tempo, valida: volta.valida, referencia: a.referencia, trechos: piores,
-      frases: resumoRadio(volta, a.comparacao, a.referencia), frasesSimples: resumoRadio(volta, a.comparacao, a.referencia, true),
+      frases: normais, frasesSimples: frases(true),
     };
     return this.ultimoDebrief;
   }
@@ -611,7 +727,7 @@ export class Servico {
       } : null,
       s1: setor(volta.s1min, volta.s1ms), s2: setor(volta.s2min, volta.s2ms), setor: volta.setor, avisos: volta.avisosCorte, pendentes: volta.driveThrough + volta.stopGo,
       bandeira: g.eu.status?.bandeira ?? 0, frente: vizinho(-1), tras: vizinho(1),
-      parada: plano ? plano.paradas[0] ?? { fim: true } : null, tempoClima: CLIMAS[s.clima] ?? null,
+      parada: plano ? (plano.paradas[0] ? { ...plano.paradas[0], retorno: plano.retorno } : { fim: true }) : null, tempoClima: CLIMAS[s.clima] ?? null,
       mudaClima: muda ? { minutos: muda.minutos, volta: muda.volta, nome: muda.nome, chuva: muda.chuva } : null,
     };
   }
@@ -628,7 +744,7 @@ export class Servico {
       tempo: volta.tempoAtual, ultima: volta.ultimaVolta, invalida: volta.invalida === 1, distancia: Math.round(volta.distancia),
       velocidade: tel.velocidade, marcha: tel.marcha, rpm: tel.rpm, leds: tel.ledsPct, acel: tel.acelerador, freio: tel.freio, volante: tel.volante,
       asa: tel.drs || tel2?.aeroModo ? 1 : 0, tempSup: tel.tempPneuSup, tempInt: tel.tempPneuInt, tempFreios: tel.tempFreios,
-      desgaste: danos?.desgaste ?? null, gapFrente: volta.frenteMin * 60000 + volta.frenteMs,
+      desgaste: danos?.desgaste ?? null, taxaPneu: medirDesgaste(s.voltas, 5)[status?.compostoVisual] ?? null, gapFrente: volta.frenteMin * 60000 + volta.frenteMs,
       composto: status ? nomeComposto(status.compostoVisual) : null, compostoId: status?.compostoVisual, idadePneu: status?.idadePneu,
       combustivel: ehCorrida(s.tipo) ? this.margemCombustivel(s) : status?.voltasCombustivel ?? null, ers: status ? status.ersEnergia / 4e6 : null, guia: this.modoEnergia(), penalidades: volta.penalidades,
     };
@@ -651,6 +767,52 @@ export class Servico {
     }
     return saida;
   }
+}
+
+/** Tudo o que aconteceu na corrida, em ordem: o que o jogo avisou e o que as voltas gravadas mostram. `outro` = não foi com você. */
+function acontecimentos(s, mapa, gradeDe) {
+  const lista = s.eventos.map((e) => ({ ...e }));
+  const add = (volta, d, tipo, texto) => lista.push({ volta, d, tipo, texto });
+  const curvas = mapa?.curvas ?? [], P = (v) => (v ? `P${v}` : '');
+  s.voltas.forEach((v, i) => {
+    if (v.largada && v.posIni && v.posicao) add(v.numero, -1, 'largada', `Largou em ${P(v.posIni)} e fechou a volta 1 em ${P(v.posicao)}`);
+    if (v.box && !s.voltas[i - 1]?.box) {
+      const depois = s.voltas[i + 1];
+      add(v.numero, Infinity, 'box', depois && ehCorrida(s.tipo) ? `Parou no box: ${nomeComposto(v.composto).toLowerCase()} → ${nomeComposto(depois.composto).toLowerCase()}${depois.posicao ? `. Fechou a volta seguinte em ${P(depois.posicao)}` : ''}` : 'Passou pelo box');
+    }
+    if (v.amarelas?.length) {
+      const nela = curvas.filter((c) => naAmarela(v, c)).map((c) => c.nome);
+      add(v.numero, v.amarelas[0][0], 'amarela', `Bandeira amarela${nela.length > 1 ? `, da ${nela[0]} à ${nela.at(-1)}` : nela.length ? `, na ${nela[0]}` : ''}`);
+    }
+    const g = curvas.length && v.completa && !v.box ? gradeDe(v.numero) : null;
+    for (const x of g ? saidasDePista(g) : []) {
+      const c = curvas.find((k) => x.ini >= k.segIni && x.ini <= k.segFim);
+      add(v.numero, x.ini * PASSO, 'fora', `Saiu da pista${c ? ` na ${c.nome}` : ''}`);
+    }
+  });
+  if (s.resultado) add(s.voltas.at(-1).numero, Infinity, 'chegada', `Bandeirada: ${P(s.resultado.posicao)}`);
+  return lista.sort((a, b) => a.volta - b.volta || (a.d ?? 0) - (b.d ?? 0));
+}
+
+/** Volta que o jogo contou no resultado e o app não gravou: só o tempo é certo; o desgaste segue o das voltas anteriores. */
+function voltaRecuperada(s, { numero, tempo }) {
+  const u = s.voltas.at(-1), taxa = u.desgasteFim && u.desgasteIni && !u.box ? u.desgasteFim.map((x, i) => x - u.desgasteIni[i]) : null;
+  return {
+    numero, tempo, s1: 0, s2: 0, s3: 0, valida: true, completa: false, recuperada: true, box: false, sc: false, garagem: false, largada: false, composto: u.composto, idadePneu: (u.idadePneu ?? 0) + 1,
+    desgasteIni: u.desgasteFim, desgasteFim: taxa && u.desgasteFim.map((x, i) => Math.min(100, x + taxa[i])), posicao: s.resultado.posicao, voltasCombustivel: u.voltasCombustivel, ersMin: null, danos: u.danos,
+  };
+}
+
+/** Sensibilidade do piloto ao pneu gasto (ms por volta a cada 1%), quando já há voltas para medir. */
+function msPorDesgaste(degradacao) {
+  const medidas = Object.values(degradacao).filter((d) => d.amostras >= 5 && d.desgastePorVolta > 1).map((d) => d.taxa / d.desgastePorVolta);
+  return medidas.length ? limitar(media(medidas), 20, 50) : undefined;
+}
+
+/** O plano conta voltas inteiras a partir do começo da atual: tira o que ela já gastou. */
+function desgasteNoInicioDaVolta({ danos, status, volta }, s, medido) {
+  const agora = Math.max(...danos.desgaste), feito = limitar(volta.distancia / s.comprimento, 0, 1);
+  return Math.max(0, agora - feito * desgastePorVolta(status.compostoVisual, medido, {}, s.totalVoltas));
 }
 
 function stintsFeitos(s) {

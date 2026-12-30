@@ -28,6 +28,30 @@ test('corrida online', async (t) => {
   });
   const s = gravador.sessao;
 
+  await t.test('dá para comparar a volta com qualquer piloto da sessão', () => {
+    const { referencias } = servico.analise(s.id, { ref: 'auto' });
+    assert.equal(referencias.pilotos.length, 9);
+    for (const p of referencias.pilotos) {
+      const a = servico.analise(s.id, { ref: p.ref });
+      assert.ok(a.referencia.nome.startsWith(p.nome), a.referencia.nome);
+      assert.equal(a.referencia.tempo, p.tempo);
+      assert.ok(a.comparacao.trechos.length);
+    }
+    const r = s.rivais[referencias.pilotos[0].ref.slice(5)];
+    assert.equal(r.melhor.tempo, Math.min(...r.voltas.filter((v) => v.tempo >= r.melhor.tempo).map((v) => v.tempo)));
+    assert.notEqual(servico.analise(s.id, { ref: 'carro77' }).referencia.tipo, 'carro77', 'piloto que não existe cai na automática');
+  });
+
+  await t.test('a corrida tem a linha do tempo em ordem e o resultado de todos', () => {
+    const c = servico.corrida(s.id), tipos = c.eventos.map((e) => e.tipo);
+    assert.equal(tipos[0], 'largada');
+    assert.equal(tipos.at(-1), 'chegada');
+    assert.ok(tipos.includes('box'));
+    assert.deepEqual(c.eventos.map((e) => e.volta), c.eventos.map((e) => e.volta).sort((a, b) => a - b));
+    assert.equal(c.classificacao.length, 10);
+    assert.equal(c.classificacao.filter((x) => x.eu).length, 1);
+  });
+
   await t.test('tabela: mostra o que é público e marca o que está oculto', () => {
     const { tabela, online } = fotos.tabela;
     assert.ok(online);

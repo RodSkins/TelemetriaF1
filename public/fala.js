@@ -67,6 +67,10 @@ export const PADRAO = PERFIS.find((p) => p.id === 'normal'); // enquanto nada fo
 /** Perfil que corresponde às escolhas de agora; undefined = combinação própria. */
 export const perfilAtual = (desligados, quanto) => PERFIS.find((p) => p.quanto === quanto && TODOS.every((t) => p.assuntos.includes(t) !== desligados.has(t)));
 
+/** Próximo perfil no botão do volante: do que fala mais ao que fala menos, e volta ao começo. */
+const NIVEIS = ['maxima', 'normal', 'baixa', 'minima'];
+export const proximoPerfil = (atual) => PERFIS.find((p) => p.id === (NIVEIS.includes(atual?.id) ? NIVEIS[(NIVEIS.indexOf(atual.id) + 1) % NIVEIS.length] : 'normal'));
+
 /** Recados do rádio que devem ser ditos em voz alta. */
 export function recadosFalados(mensagens, { desligados, quanto, volta }) {
   return mensagens.filter((m) => !desligados.has(m.tema) && (m.nivel === 'alto' || quanto === 'tudo' || (quanto === 'resumido' && (!m.rotina || volta % 3 === 0))));
