@@ -23,6 +23,7 @@ button, select, input { font: inherit; color: var(--texto); background: var(--pa
 button { cursor: pointer; }
 button:hover, select:hover { border-color: var(--texto); }
 button:disabled { opacity: .45; cursor: default; }
+.opcao[aria-pressed=true] { background: var(--voce-fundo); border-color: var(--voce); }
 :focus-visible { outline: 2px solid var(--voce-texto); outline-offset: 2px; }
 main:focus-visible { outline: none; }
 .num, td.n, th.n { font-family: var(--num); font-variant-numeric: tabular-nums; }

@@ -22,6 +22,7 @@ export function criarServidor({ servico, conexao, voz }) {
     'GET /api/mapa': (q) => servico.mapaDaSessao(q.get('id')),
     'GET /api/dificuldade': (q) => servico.dificuldade(q.get('id')),
     'POST /api/dificuldade': (_, corpo) => servico.informarDificuldade(corpo.id, corpo.valor),
+    'POST /api/controle': (_, corpo) => servico.informarControle(corpo.valor),
     'GET /api/treino': (q) => servico.treino(q.get('id')),
     'POST /api/treino': (_, corpo) => servico.comecarTreino(corpo.id, Number(corpo.curva)),
     'POST /api/encerrar-treino': (_, corpo) => servico.encerrarTreino(corpo.id),

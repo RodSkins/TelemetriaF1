@@ -51,19 +51,24 @@ export function escapadas(g, mapa) {
 /** O ponto de partida deixa a traseira bem mais solta que o acerto de hoje? */
 export const soltaMais = (base, atual) => Boolean(base && atual) && (atual.asaTraseira - base.asaTraseira >= 3 || base.barraTraseira - atual.barraTraseira >= 5);
 
-export function acertoBase(pista, molhado) {
-  const valores = ACERTOS_BASE[pista]?.[molhado ? 1 : 0];
+export function acertoBase(pista, molhado, carro2026 = false) {
+  const valores = ACERTOS_BASE[carro2026 ? 2026 : 2025][pista]?.[molhado ? 1 : 0];
   return valores ? Object.fromEntries(CAMPOS_BASE.map((c, i) => [c, valores[i]])) : null;
 }
 
+export const CONTROLES = { controle: 'Controle', teclado: 'Teclado', volante: 'Volante' };
+
 /**
- * Adapta o ponto de partida às assistências ligadas e diz o que cada uma muda no acerto. Os limites são estimativas.
+ * Adapta o ponto de partida às assistências ligadas e a como a pessoa joga, e diz o que cada coisa muda no acerto.
+ * Controle: guias da comunidade pedem 10 a 15 pontos a menos no diferencial e mais asa traseira. Os outros limites são estimativas.
  * @param aux { tracao, abs, cambio, freio, direcao }
+ * @param controle chave de CONTROLES, ou null se a pessoa ainda não disse
  * @returns { valores, itens: [{ nome, texto, campos }] }
  */
-export function acertoParaAuxilios(base, aux = {}) {
+export function acertoParaAuxilios(base, aux = {}, controle = null) {
   const valores = base && { ...base }, itens = [];
   const teto = (campo, max) => { if (!valores || !(valores[campo] > max)) return []; valores[campo] = max; return [campo]; };
+  const somar = (campo, delta) => { if (valores) valores[campo] = limitar(valores[campo] + delta, CAMPOS[campo][1], CAMPOS[campo][2]); return campo; };
   const add = (nome, texto, campos = []) => itens.push({ nome, texto, campos });
   if (aux.tracao === 0) add('Controle de tração desligado', 'Quem segura as rodas de trás é o seu pé. Um diferencial mais aberto ao acelerar deixa a saída de curva mais fácil de controlar.', teto('difAcelerando', 60));
   else if (aux.tracao === 1) add('Controle de tração médio', 'O jogo só ajuda em parte: o diferencial ao acelerar fica um pouco mais aberto que o publicado.', teto('difAcelerando', 80));
@@ -73,6 +78,11 @@ export function acertoParaAuxilios(base, aux = {}) {
   if (aux.freio > 0) add('Assistência de frenagem ligada', 'O jogo freia junto com você, então mexer no freio quase não muda nada. O app não sugere mudanças nos freios.');
   if (aux.cambio === 3) add('Câmbio automático', 'O jogo escolhe a marcha. O app não cobra marcha errada, e as reduções dele pedem uma traseira firme: não abra demais o diferencial sem acelerar.');
   if (aux.direcao === 1) add('Assistência de direção ligada', 'O jogo vira junto com você. As medidas de sair de frente e de traseira ficam menos confiáveis.');
+  // Com controle de tração total o jogo já segura as rodas: o diferencial pode ficar como está.
+  const dif = (delta) => (aux.tracao === 2 ? [] : [somar('difAcelerando', delta)]);
+  if (controle === 'controle') add('Você joga no controle', 'O gatilho é curto e o analógico vira rápido: é mais fácil soltar a traseira do que no volante. O ponto de partida ganha asa traseira e, se o controle de tração não for total, um diferencial mais aberto.', [somar('asaTraseira', 2), ...dif(-10)]);
+  else if (controle === 'teclado') add('Você joga no teclado', 'A tecla é tudo ou nada: acelera, freia e vira de uma vez. O ponto de partida fica ainda mais estável atrás e, sem ABS, com menos pressão de freio. São estimativas do app: não há guia confiável para teclado.', [somar('asaTraseira', 4), ...dif(-20), ...(aux.abs === 0 ? teto('pressaoFreio', 90) : [])]);
+  else if (controle === 'volante') add('Você joga no volante', 'Os pedais dão controle fino, e é com volante que muitos desses acertos são feitos. O ponto de partida não muda por isso.');
   return { valores, itens };
 }
 

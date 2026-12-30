@@ -1,7 +1,7 @@
 // Junta gravação e análises: é o que o servidor e o modo ao vivo consultam.
 import { PASSO, descreverCurvas, detectarCurvas, reamostrar, saidasDePista } from './analise/curvas.js';
 import { compararVoltas, habitos, medirCurva, naAmarela, prioridades, resumoRadio, tempoTrecho, voltaIdeal } from './analise/voltas.js';
-import { CAMPOS, acertoBase, acertoParaAuxilios, chaveAcerto, escapadas, soltaMais, compararAcertos, sugerirAcerto, testeAB } from './analise/acerto.js';
+import { CAMPOS, CONTROLES, acertoBase, acertoParaAuxilios, chaveAcerto, escapadas, soltaMais, compararAcertos, sugerirAcerto, testeAB } from './analise/acerto.js';
 import { ajustarAosRivais, alertasClima, calcularCombustivel, custoTrafego, desgastePorVolta, fraseRetorno, janelaDeParada, opcoesDeParada, planoClima, preverRetorno, undercut, medirDegradacao, medirDesgaste, medirPerdaBox, planejar, planejarComMudanca, posicaoAposParada, regraDoisCompostos } from './analise/estrategia.js';
 import { aprender, ritmoDosPneus } from './analise/aprendizado.js';
 import { comConfianca, corrigir, provas } from './analise/confianca.js';
@@ -74,6 +74,13 @@ export class Servico {
     if (s.voltas.length) this.arm.salvarSessao(s); // sem voltas, ela é salva junto com a primeira
     this.arm.salvarPreferencias({ ...this.arm.lerPreferencias(), dificuldade: valor });
     return this.dificuldade(id);
+  }
+
+  /** O jogo não diz se a pessoa usa controle, teclado ou volante. A resposta vale para todas as sessões. */
+  informarControle(valor) {
+    if (!Object.hasOwn(CONTROLES, valor)) throw new Error('Escolha controle, teclado ou volante');
+    this.arm.salvarPreferencias({ ...this.arm.lerPreferencias(), controle: valor });
+    return { controle: valor };
   }
 
   /** Mapa com as curvas numeradas e como reconhecer cada uma. */
@@ -415,9 +422,10 @@ export class Servico {
       .flatMap((x) => x.voltas.filter((v) => this.limpa(v)).map((v) => ({ ...v, serve: grupoDaSessao(x) === grupo && chaveAuxilios(auxiliosDa(x, v)) === aux, nomeSessao: `${SESSOES[x.tipo] ?? 'Sessão'} de ${new Date(x.inicio).toLocaleDateString('pt-BR')}` })));
     const historico = todas.filter((v) => v.serve), comparadoCom = { grupo: NOME_GRUPO[grupo], deFora: todas.length - historico.length };
     const molhado = s.voltas.length ? ehPneuDeChuva(s.voltas.at(-1).composto) : s.clima >= 3;
-    const partida = acertoParaAuxilios(acertoBase(s.pista, molhado), auxilios);
+    const controle = this.arm.lerPreferencias().controle ?? null;
+    const partida = acertoParaAuxilios(acertoBase(s.pista, molhado, s.formula === 13), auxilios, controle);
     return {
-      sessao: resumoSessao(s), campos: CAMPOS, atual: ultimo, base: partida.valores, baseSolta: soltaMais(partida.valores, ultimo), auxilios: partida.itens, molhado, carro2026: s.formula === 13,
+      sessao: resumoSessao(s), campos: CAMPOS, atual: ultimo, base: partida.valores, baseSolta: soltaMais(partida.valores, ultimo), auxilios: partida.itens, controle, controles: CONTROLES, molhado, carro2026: s.formula === 13,
       voltasAvaliadas: comEsse.length, dados: voltasBastam(comEsse.length, [80], true), // o comportamento do carro varia menos que o tempo: 8 voltas bastam
       parcFerme: Boolean(s.parcFerme) && ehCorrida(s.tipo), ...diag, comparadoCom, comparacao: compararAcertos(historico), testeAB: testeAB(historico),
     };
